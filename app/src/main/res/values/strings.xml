@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">哔哩工坊</string>
+    <string name="xposed_description">哔哩哔哩净化与增强模块（BiliCraft · 基于 libxposed API 102 与 Miuix）</string>
+</resources>

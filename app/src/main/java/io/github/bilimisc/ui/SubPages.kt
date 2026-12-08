@@ -81,6 +81,10 @@ import io.github.bilimisc.ui.adaptive.appBackgroundColor
 import io.github.bilimisc.ui.adaptive.appOnSurfaceColor
 import io.github.bilimisc.ui.adaptive.appOnSurfaceVariantColor
 import io.github.bilimisc.ui.adaptive.appSurfaceContainerHighColor
+import io.github.bilimisc.update.AppUpdate
+import io.github.bilimisc.update.AppUpdateChecker
+import io.github.bilimisc.xposed.util.HookEnv
+import java.io.IOException
 import top.yukonga.miuix.kmp.basic.DropdownArrowEndAction
 import top.yukonga.miuix.kmp.basic.DropdownImpl
 import top.yukonga.miuix.kmp.basic.Icon
@@ -1832,8 +1836,13 @@ internal fun AppearanceSubPage(
     onRequestReset: () -> Unit,
     onOpenAbout: () -> Unit,
     onOpenUrl: (String) -> Unit,
+    onToast: (String) -> Unit,
 ) {
     val biliRoamingUrl = "https://github.com/yujincheng08/BiliRoaming"
+    val scope = rememberCoroutineScope()
+    var checkingUpdate by remember { mutableStateOf(false) }
+    var availableUpdate by remember { mutableStateOf<AppUpdate?>(null) }
+
     SubPageScaffold(title = "外观与关于", onBack = onBack) { innerPadding, nestedMod ->
         LazyColumn(
             modifier = Modifier
@@ -1918,6 +1927,32 @@ internal fun AppearanceSubPage(
                         },
                         onClick = onOpenAbout,
                     )
+                    ArrowPreference(
+                        title = "检查更新",
+                        loading = checkingUpdate,
+                        onClick = {
+                            if (!checkingUpdate) {
+                                checkingUpdate = true
+                                scope.launch {
+                                    try {
+                                        val update = AppUpdateChecker.check(
+                                            currentVersion = BuildConfig.VERSION_NAME,
+                                            useZygiskZip = store.inHostMode && HookEnv.isZygisk,
+                                        )
+                                        if (update == null) {
+                                            onToast("当前已是最新版本")
+                                        } else {
+                                            availableUpdate = update
+                                        }
+                                    } catch (_: IOException) {
+                                        onToast("检查更新失败，请稍后重试")
+                                    } finally {
+                                        checkingUpdate = false
+                                    }
+                                }
+                            }
+                        },
+                    )
                 }
             }
 
@@ -1936,6 +1971,15 @@ internal fun AppearanceSubPage(
                 }
             }
         }
+    }
+
+    availableUpdate?.let { update ->
+        AppUpdateDialog(
+            update = update,
+            onDismiss = { availableUpdate = null },
+            onOpenUrl = onOpenUrl,
+            onToast = onToast,
+        )
     }
 }
 
@@ -2428,6 +2472,12 @@ internal fun SearchSubPage(
             route = AppRoute.APPEARANCE,
             status = "v${BuildConfig.VERSION_NAME}",
             keywords = listOf("关于", "鸣谢", "BiliRoaming", "版本", "GitHub"),
+        ),
+        SearchSettingItem(
+            title = "检查更新",
+            path = "外观与关于",
+            route = AppRoute.APPEARANCE,
+            keywords = listOf("哔哩工坊更新", "BiliCraft", "升级", "版本", "GitHub"),
         ),
     )
 

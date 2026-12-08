@@ -386,6 +386,7 @@ private fun BiliMiscNavigationHost(
                 onRequestReset = { showResetDialog = true },
                 onOpenAbout = { showAboutDialog = true },
                 onOpenUrl = openExternalUrl,
+                onToast = showToast,
             )
             AppRoute.SEARCH -> SearchSubPage(
                 state = state,

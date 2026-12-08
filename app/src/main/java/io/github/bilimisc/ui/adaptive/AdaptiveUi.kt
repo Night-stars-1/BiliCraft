@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.BasicAlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -849,24 +850,33 @@ fun ArrowPreference(
     startAction: (@Composable () -> Unit)? = null,
     endActions: @Composable RowScope.() -> Unit = {},
     enabled: Boolean = true,
+    loading: Boolean = false,
 ) {
-    if (LocalUiStyle.current == UiStyle.MATERIAL) {
+    if (loading || LocalUiStyle.current == UiStyle.MATERIAL) {
         BasicComponent(
             modifier = modifier,
             title = title,
             summary = summary,
             startAction = startAction,
             enabled = enabled,
-            onClick = onClick,
+            onClick = if (loading) null else onClick,
             endActions = {
                 endActions()
                 Spacer(modifier = Modifier.width(6.dp))
-                Md3Icon(
-                    imageVector = MiuixIcons.Basic.ArrowRight,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp),
-                )
+                if (loading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        color = appPrimaryColor(),
+                        strokeWidth = 2.dp,
+                    )
+                } else {
+                    Md3Icon(
+                        imageVector = MiuixIcons.Basic.ArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
             },
         )
     } else {

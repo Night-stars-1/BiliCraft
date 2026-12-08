@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import io.github.bilimisc.App
+import io.github.bilimisc.config.CustomSplashStorage
 import io.github.bilimisc.config.HostConfigStore
 import io.github.bilimisc.config.MiscConfigState
 import io.github.bilimisc.config.MiscPrefs
@@ -152,7 +153,24 @@ class MiscPrefsStore(private val context: Context) {
         return nextGen
     }
 
+    fun saveCustomSplashImage(uri: Uri, onComplete: (Result<String>) -> Unit) {
+        Thread {
+            val res = CustomSplashStorage.saveFromUri(context, uri).map {
+                CustomSplashStorage.imageInfoSummary(context) ?: "已保存"
+            }
+            mainHandler.post {
+                if (res.isSuccess) {
+                    val nextVer = _config.value.customSplashVersion + 1
+                    setInt(MiscPrefs.KEY_CUSTOM_SPLASH_VERSION, nextVer)
+                    setBoolean(MiscPrefs.KEY_CUSTOM_SPLASH_ENABLED, true)
+                }
+                onComplete(res)
+            }
+        }.start()
+    }
+
     fun resetAllSettings() {
+        CustomSplashStorage.clear(context)
         val cur = _config.value
         val keepUiStyle = cur.uiStyle
         val keepTheme = cur.themeMode

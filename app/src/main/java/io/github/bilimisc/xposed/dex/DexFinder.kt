@@ -73,9 +73,10 @@ data class ResolvedSymbols(
     val qualityRangeResolveMethod: String = "",
     val offlineMaxConcurrentGetMethod: String = "",
     val offlineMaxConcurrentSetMethod: String = "",
+    val brandSplashBitmapMethod: String = "",
 ) {
     companion object {
-        const val SCHEMA_VERSION = 6
+        const val SCHEMA_VERSION = 7
 
         fun fromJson(raw: String): ResolvedSymbols? = runCatching {
             val jo = JSONObject(raw)
@@ -138,6 +139,7 @@ data class ResolvedSymbols(
                 qualityRangeResolveMethod = str("qualityRangeResolveMethod"),
                 offlineMaxConcurrentGetMethod = str("offlineMaxConcurrentGetMethod"),
                 offlineMaxConcurrentSetMethod = str("offlineMaxConcurrentSetMethod"),
+                brandSplashBitmapMethod = str("brandSplashBitmapMethod"),
             )
         }.getOrNull()
     }
@@ -196,6 +198,7 @@ data class ResolvedSymbols(
         put("qualityRangeResolveMethod", qualityRangeResolveMethod)
         put("offlineMaxConcurrentGetMethod", offlineMaxConcurrentGetMethod)
         put("offlineMaxConcurrentSetMethod", offlineMaxConcurrentSetMethod)
+        put("brandSplashBitmapMethod", brandSplashBitmapMethod)
     }.toString()
 }
 
@@ -813,6 +816,24 @@ object DexFinder {
                 }?.descriptor.orEmpty()
             }.getOrDefault("")
 
+            // 20. BrandSplash Bitmap loader (t9l#a(BrandShowInfo): Bitmap)
+            val brandSplashBitmapMethod = runCatching {
+                bridge.findMethod {
+                    matcher {
+                        returnType = "android.graphics.Bitmap"
+                        paramTypes("tv.danmaku.bili.ui.splash.brand.model.BrandShowInfo")
+                        usingStrings("get getBitmap url")
+                    }
+                }.firstOrNull()?.descriptor
+                    ?: bridge.findMethod {
+                        matcher {
+                            returnType = "android.graphics.Bitmap"
+                            paramTypes("tv.danmaku.bili.ui.splash.brand.model.BrandShowInfo")
+                            usingStrings("StartupOptimize")
+                        }
+                    }.firstOrNull()?.descriptor.orEmpty()
+            }.getOrDefault("")
+
             ResolvedSymbols(
                 hostVersionCode = hostVersionCode,
                 hostLastUpdateTime = hostLastUpdateTime,
@@ -867,6 +888,7 @@ object DexFinder {
                 qualityRangeResolveMethod = qualityRangeResolveMethod,
                 offlineMaxConcurrentGetMethod = offlineMaxConcurrentGetMethod,
                 offlineMaxConcurrentSetMethod = offlineMaxConcurrentSetMethod,
+                brandSplashBitmapMethod = brandSplashBitmapMethod,
             )
         }
     }

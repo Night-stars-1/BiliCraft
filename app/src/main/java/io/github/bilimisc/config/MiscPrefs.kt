@@ -58,8 +58,12 @@ object MiscPrefs {
     const val KEY_PEGASUS_COVER_RATIO = "pegasus_cover_ratio"
     const val KEY_FAKE_NON_MULTIWINDOW = "fake_non_multiwindow"
 
-    // --- Group 5: Ad Removal & Video Purification (8) ---
+    // --- Group 5: Ad Removal & Video Purification ---
     const val KEY_PURIFY_SPLASH = "purify_splash"
+    const val KEY_CUSTOM_SPLASH_ENABLED = "custom_splash_enabled"
+    const val KEY_CUSTOM_SPLASH_FULL_SCREEN = "custom_splash_full_screen"
+    const val KEY_CUSTOM_SPLASH_DURATION_MS = "custom_splash_duration_ms"
+    const val KEY_CUSTOM_SPLASH_VERSION = "custom_splash_version"
     const val KEY_SKIP_REWARD_AD = "skip_reward_ad"
     const val KEY_PURIFY_STORY_AD = "purify_story_ad"
     const val KEY_PURIFY_GAME_CENTER = "purify_game_center"
@@ -115,6 +119,14 @@ object MiscPrefs {
     const val KEY_DEBUG_LOG = "debug_log"
 
     data class QualityOption(val label: String, val value: String)
+
+    val CUSTOM_SPLASH_DURATIONS = listOf(
+        "700ms (极速)" to 700,
+        "1000ms (默认)" to 1000,
+        "1500ms" to 1500,
+        "2000ms" to 2000,
+        "3000ms" to 3000,
+    )
 
     val HALF_SCREEN_QUALITIES = listOf(
         QualityOption("默认", "0"),
@@ -383,8 +395,12 @@ data class MiscConfigState(
     val disableAutoRefresh: Boolean = false,
     val pegasusCoverRatio: String = "0",
     val fakeNonMultiWindow: Boolean = false,
-    // Group 5: Ad Removal & Video Purification (8)
+    // Group 5: Ad Removal & Video Purification
     val purifySplash: Boolean = false,
+    val customSplashEnabled: Boolean = false,
+    val customSplashFullScreen: Boolean = true,
+    val customSplashDurationMs: Int = 1000,
+    val customSplashVersion: Int = 0,
     val skipRewardAd: Boolean = false,
     val purifyStoryAd: Boolean = false,
     val purifyGameCenter: Boolean = false,
@@ -505,6 +521,10 @@ data class MiscConfigState(
             fakeNonMultiWindow = prefs.getBoolean(MiscPrefs.KEY_FAKE_NON_MULTIWINDOW, false),
             // Group 5
             purifySplash = prefs.getBoolean(MiscPrefs.KEY_PURIFY_SPLASH, false),
+            customSplashEnabled = prefs.getBoolean(MiscPrefs.KEY_CUSTOM_SPLASH_ENABLED, false),
+            customSplashFullScreen = prefs.getBoolean(MiscPrefs.KEY_CUSTOM_SPLASH_FULL_SCREEN, true),
+            customSplashDurationMs = prefs.getInt(MiscPrefs.KEY_CUSTOM_SPLASH_DURATION_MS, 1000).coerceIn(300, 10000),
+            customSplashVersion = prefs.getInt(MiscPrefs.KEY_CUSTOM_SPLASH_VERSION, 0),
             skipRewardAd = prefs.getBoolean(MiscPrefs.KEY_SKIP_REWARD_AD, false),
             purifyStoryAd = prefs.getBoolean(MiscPrefs.KEY_PURIFY_STORY_AD, false),
             purifyGameCenter = prefs.getBoolean(MiscPrefs.KEY_PURIFY_GAME_CENTER, false),

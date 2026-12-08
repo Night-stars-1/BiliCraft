@@ -1,8 +1,12 @@
 package io.github.bilimisc.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,6 +15,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,6 +27,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -35,9 +41,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -46,8 +55,11 @@ import androidx.core.content.pm.PackageInfoCompat
 import io.github.bilimisc.App
 import io.github.bilimisc.BuildConfig
 import io.github.bilimisc.config.CatalogProvider
+import io.github.bilimisc.config.CustomSplashStorage
 import io.github.bilimisc.config.MiscConfigState
 import io.github.bilimisc.config.MiscPrefs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import io.github.bilimisc.ui.adaptive.AdaptiveScaffold
 import io.github.bilimisc.ui.adaptive.ArrowPreference
 import io.github.bilimisc.ui.adaptive.BasicComponent
@@ -510,10 +522,44 @@ internal fun PurifyAdSubPage(
     store: MiscPrefsStore,
     state: MiscConfigState,
     onBack: () -> Unit,
+    onShowMessage: (String) -> Unit = {},
 ) {
+    val context = LocalContext.current
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var previewTab by rememberSaveable { mutableIntStateOf(0) }
+    var splashPreviewBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+    var savingSplashImage by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state.customSplashVersion) {
+        splashPreviewBitmap = withContext(Dispatchers.IO) {
+            CustomSplashStorage.decodePreview(context)?.asImageBitmap()
+        }
+    }
+
+    val pickSplashLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        savingSplashImage = true
+        store.saveCustomSplashImage(uri) { result ->
+            savingSplashImage = false
+            result.onSuccess {
+                onShowMessage("已设置启动图，重启哔哩哔哩生效")
+            }.onFailure { err ->
+                onShowMessage("设置启动图失败: ${err.message ?: "无法读取图片"}")
+            }
+        }
+    }
+
+    val launchSplashPicker = {
+        runCatching {
+            pickSplashLauncher.launch("image/*")
+        }.onFailure { err ->
+            onShowMessage("无法打开图片选择器: ${err.message ?: "请检查系统相册"}")
+        }
+        Unit
+    }
     val (pinEnabled, togglePin) = rememberFloatingPreviewPinned()
     val scrolledPastPreview by remember {
         derivedStateOf {
@@ -593,6 +639,160 @@ internal fun PurifyAdSubPage(
                         checked = state.purifyGameCenter,
                         onCheckedChange = { store.setBoolean(MiscPrefs.KEY_PURIFY_GAME_CENTER, it) },
                     )
+                }
+            }
+
+            item(key = "custom_splash_card") {
+                Spacer(modifier = Modifier.height(8.dp))
+                SmallTitle(text = "自定义启动图")
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp),
+                ) {
+                    val hasImage = splashPreviewBitmap != null
+                    val durationIndex = MiscPrefs.CUSTOM_SPLASH_DURATIONS
+                        .indexOfFirst { it.second == state.customSplashDurationMs }
+                        .takeIf { it >= 0 } ?: 1
+                    val isDark = appBackgroundColor().luminance() < 0.5f
+                    val screenBg = if (isDark) Color(0xFF17181A) else Color(0xFFFFFFFF)
+                    val bezelColor = if (isDark) Color(0xFF2B2D32) else Color(0xFFE2E4E9)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .padding(start = 14.dp, top = 14.dp, bottom = 14.dp, end = 2.dp)
+                                .width(100.dp)
+                                .aspectRatio(9f / 19.5f)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(screenBg)
+                                .border(1.5.dp, bezelColor, RoundedCornerShape(18.dp))
+                                .clickable { launchSplashPicker() },
+                        ) {
+                            if (splashPreviewBitmap != null) {
+                                if (state.customSplashFullScreen) {
+                                    Image(
+                                        bitmap = splashPreviewBitmap!!,
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                } else {
+                                    Column(modifier = Modifier.fillMaxSize()) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .weight(0.875f),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Image(
+                                                bitmap = splashPreviewBitmap!!,
+                                                contentDescription = null,
+                                                contentScale = ContentScale.Fit,
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .padding(horizontal = 6.dp, vertical = 10.dp),
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .weight(0.125f)
+                                                .background(screenBg),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                text = "bilibili",
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color(0xFFFB7299),
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                Column(
+                                    modifier = Modifier.fillMaxSize(),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center,
+                                ) {
+                                    Text(
+                                        text = "+",
+                                        fontSize = 22.sp,
+                                        fontWeight = FontWeight.Light,
+                                        color = appOnSurfaceVariantColor().copy(alpha = 0.6f),
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = "选择图片",
+                                        fontSize = 11.sp,
+                                        color = appOnSurfaceVariantColor().copy(alpha = 0.7f),
+                                    )
+                                }
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .padding(top = 6.dp)
+                                    .size(5.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.35f)),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 4.dp)
+                                    .width(32.dp)
+                                    .height(2.5.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (hasImage && state.customSplashFullScreen) {
+                                            Color.White.copy(alpha = 0.65f)
+                                        } else {
+                                            appOnSurfaceColor().copy(alpha = 0.22f)
+                                        },
+                                    ),
+                            )
+                        }
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            CompatSwitchPreference(
+                                title = "启用",
+                                featureKey = MiscPrefs.KEY_CUSTOM_SPLASH_ENABLED,
+                                checked = state.customSplashEnabled && hasImage,
+                                onCheckedChange = { enabled ->
+                                    if (enabled && !hasImage) {
+                                        launchSplashPicker()
+                                    } else {
+                                        store.setBoolean(MiscPrefs.KEY_CUSTOM_SPLASH_ENABLED, enabled)
+                                    }
+                                },
+                            )
+                            ArrowPreference(
+                                title = if (savingSplashImage) "处理中..." else if (hasImage) "更换图片" else "选择图片",
+                                enabled = !savingSplashImage,
+                                onClick = launchSplashPicker,
+                            )
+                            SwitchPreference(
+                                title = "全屏显示",
+                                checked = state.customSplashFullScreen,
+                                onCheckedChange = { store.setBoolean(MiscPrefs.KEY_CUSTOM_SPLASH_FULL_SCREEN, it) },
+                            )
+                            WindowDropdownPreference(
+                                title = "显示时长",
+                                items = MiscPrefs.CUSTOM_SPLASH_DURATIONS.map { it.first },
+                                selectedIndex = durationIndex,
+                                onSelectedIndexChange = { idx ->
+                                    val ms = MiscPrefs.CUSTOM_SPLASH_DURATIONS.getOrNull(idx)?.second ?: 1000
+                                    store.setInt(MiscPrefs.KEY_CUSTOM_SPLASH_DURATION_MS, ms)
+                                },
+                            )
+                        }
+                    }
                 }
             }
 
@@ -1787,6 +1987,14 @@ internal fun SearchSubPage(
             status = boolStatus(state.purifySplash),
             featureKey = MiscPrefs.KEY_PURIFY_SPLASH,
             keywords = listOf("开屏", "广告", "splash", "启动"),
+        ),
+        SearchSettingItem(
+            title = "自定义启动图",
+            path = "净化与去广告 · 自定义启动图",
+            route = AppRoute.PURIFY_AD,
+            status = boolStatus(state.customSplashEnabled),
+            featureKey = MiscPrefs.KEY_CUSTOM_SPLASH_ENABLED,
+            keywords = listOf("启动图", "自定义", "开屏", "图片", "相册", "splash", "brand"),
         ),
         SearchSettingItem(
             title = "跳过激励广告",

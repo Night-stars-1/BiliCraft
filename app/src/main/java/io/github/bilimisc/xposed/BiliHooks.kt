@@ -519,6 +519,13 @@ object BiliHooks {
                         missing = "SplashManager / OkHttp RealCall",
                     )
                 }
+                if (!HookEnv.hasHook("custom_splash_bitmap") || !HookEnv.hasHook("custom_splash_fragment")) {
+                    unmatched(
+                        key = MiscPrefs.KEY_CUSTOM_SPLASH_ENABLED,
+                        reason = "当前版本未匹配品牌启动图渲染方法",
+                        missing = "BrandSplashBitmapLoader / BaseBrandSplashFragment",
+                    )
+                }
                 if (!HookEnv.hasHook("free_copy_clipboard") && !HookEnv.hasHook("copy_conversation")) {
                     unmatched(
                         key = MiscPrefs.KEY_COPY_COMMENT,
@@ -634,8 +641,9 @@ object BiliHooks {
     }
 
     private val ALL_CHECKED_FEATURE_KEYS = setOf(
-        // 净化与去广告 (10)
+        // 净化与去广告 (11)
         MiscPrefs.KEY_PURIFY_SPLASH,
+        MiscPrefs.KEY_CUSTOM_SPLASH_ENABLED,
         MiscPrefs.KEY_SKIP_REWARD_AD,
         MiscPrefs.KEY_PURIFY_STORY_AD,
         MiscPrefs.KEY_PURIFY_HOME_FEED,

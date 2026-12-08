@@ -1,7 +1,12 @@
 package io.github.bilimisc.xposed.hooks.purify
 
 import android.app.Activity
+import android.graphics.Bitmap
 import android.os.Bundle
+import android.view.LayoutInflater
+import android.view.ViewGroup
+import io.github.bilimisc.config.CustomSplashStorage
+import java.lang.reflect.Modifier
 import io.github.bilimisc.xposed.core.BLConfigInterceptor
 import io.github.bilimisc.xposed.core.MossHandler
 import io.github.bilimisc.xposed.core.MossInterceptor
@@ -53,6 +58,7 @@ object SplashAndAdHooks {
      */
     fun installStartup() {
         installPurifySplash()
+        installCustomSplash()
         installPurifyStoryAd()
         installGameCenterOverrides()
     }
@@ -65,7 +71,7 @@ object SplashAndAdHooks {
     }
 
     private fun installPurifySplash() {
-        // 0. Bilibili 9.x official splash/brand-splash disable switches (skips Compose SplashContainerFragment)
+        // 0. Bilibili 9.x official ad-splash disable switch (skips business ad splash while preserving BrandSplash)
         "com.bilibili.lib.performance.EntryPointKt".findClassOrNull()?.let { cls ->
             cls.findMethodOrNull("getSplashDisable")?.let { method ->
                 HookEnv.hook(method, id = "purify_entrypoint_splash_disable") { chain ->
@@ -73,13 +79,7 @@ object SplashAndAdHooks {
                     chain.proceed()
                 }
             }
-            cls.findMethodOrNull("getBrandSplashDisable")?.let { method ->
-                HookEnv.hook(method, id = "purify_entrypoint_brand_splash_disable") { chain ->
-                    if (HookEnv.config.purifySplash) return@hook true
-                    chain.proceed()
-                }
-            }
-            HookEnv.logI("SplashAndAdHooks: hooked EntryPointKt splash disable flags")
+            HookEnv.logI("SplashAndAdHooks: hooked EntryPointKt ad-splash disable flag")
         }
 
         // 0b. Skip cached splash order loading & background splash preload/update I/O on startup
@@ -107,11 +107,12 @@ object SplashAndAdHooks {
             HookEnv.logI("SplashAndAdHooks: hooked SplashManager")
         }
 
-        // 1. Intercept all splash HTTP endpoints (/x/v2/splash/list, brand/list, event/list2, show)
+        // 1. Intercept ad/event splash HTTP endpoints (/x/v2/splash/list, show, event/list2)
+        //    while preserving /x/v2/splash/brand/ so default & user-chosen launch screens still work.
         OkHttpInterceptor.register(object : OkHttpHook {
             override fun shouldHookResponse(url: String, statusCode: Int): Boolean {
                 if (statusCode !in 200..299 || !HookEnv.config.purifySplash) return false
-                return url.contains("/x/v2/splash/")
+                return url.contains("/x/v2/splash/") && !url.contains("/x/v2/splash/brand/")
             }
 
             override fun hookResponse(
@@ -160,6 +161,100 @@ object SplashAndAdHooks {
         BLConfigInterceptor.overrideConfig("splash.hot_splash_interval") {
             if (HookEnv.config.purifySplash) "31536000" else null
         }
+    }
+
+    private fun installCustomSplash() {
+        // 1. Replace BrandSplash Bitmap loader with user-selected local image
+        DexFinder.loadMethod(DexFinder.symbols.brandSplashBitmapMethod)?.let { method ->
+            HookEnv.hook(method, id = "custom_splash_bitmap") { chain ->
+                val cfg = HookEnv.config
+                val ctx = HookEnv.hostContext
+                if (cfg.customSplashEnabled && ctx != null) {
+                    val bmp = CustomSplashStorage.decodeForSplash(ctx)
+                    if (bmp != null) {
+                        HookEnv.logD("Loaded custom launch splash bitmap (${bmp.width}x${bmp.height})")
+                        return@hook bmp
+                    }
+                }
+                chain.proceed()
+            }
+            HookEnv.logI("SplashAndAdHooks: hooked BrandSplash bitmap loader (${method.declaringClass.simpleName}#${method.name})")
+        }
+
+        // 2. Patch BrandShowInfo in BaseBrandSplashFragment#onCreateView for full/half mode, logo, and duration
+        "tv.danmaku.bili.ui.splash.brand.ui.BaseBrandSplashFragment".findClassOrNull()?.let { cls ->
+            cls.findMethodOrNull(
+                "onCreateView",
+                LayoutInflater::class.java,
+                ViewGroup::class.java,
+                Bundle::class.java,
+            )?.let { method ->
+                HookEnv.hook(method, id = "custom_splash_fragment") { chain ->
+                    val cfg = HookEnv.config
+                    val ctx = HookEnv.hostContext
+                    val fragment = chain.thisObject
+                    if (cfg.customSplashEnabled && ctx != null && fragment != null && CustomSplashStorage.exists(ctx)) {
+                        runCatching {
+                            val customBmp = CustomSplashStorage.decodeForSplash(ctx)
+                            if (customBmp != null) {
+                                overrideFragmentBitmapFields(fragment, customBmp)
+                            }
+                            val args = fragment.callMethodOrNull("getArguments") as? Bundle
+                            val extra = args?.getBundle("KEY_DEFAULT_EXTRA_BUNDLE")
+                            @Suppress("DEPRECATION")
+                            val info = args?.getParcelable<android.os.Parcelable>("arg_brand_info")
+                                ?: extra?.getParcelable("arg_brand_info")
+                            if (info != null) {
+                                patchCustomBrandShowInfo(
+                                    info = info,
+                                    customBitmap = customBmp,
+                                    fullScreen = cfg.customSplashFullScreen,
+                                    durationMs = cfg.customSplashDurationMs,
+                                )
+                            }
+                        }
+                    }
+                    chain.proceed()
+                }
+                HookEnv.logI("SplashAndAdHooks: hooked BaseBrandSplashFragment#onCreateView")
+            }
+        }
+    }
+
+    private fun overrideFragmentBitmapFields(fragment: Any, bitmap: Bitmap) {
+        var cls: Class<*>? = fragment.javaClass
+        var count = 0
+        while (cls != null && cls != Any::class.java) {
+            for (field in cls.declaredFields) {
+                if (field.type == Bitmap::class.java && !Modifier.isStatic(field.modifiers)) {
+                    runCatching {
+                        field.isAccessible = true
+                        field.set(fragment, bitmap)
+                        count++
+                    }
+                }
+            }
+            cls = cls.superclass
+        }
+        HookEnv.logD("Injected custom splash bitmap (${bitmap.width}x${bitmap.height}) into $count fragment field(s)")
+    }
+
+    private fun patchCustomBrandShowInfo(
+        info: Any,
+        customBitmap: Bitmap?,
+        fullScreen: Boolean,
+        durationMs: Int,
+    ) {
+        info.callMethodOrNull("setDefault", false)
+        info.callMethodOrNull("setCustom", true)
+        info.callMethodOrNull("setMode", if (fullScreen) "full" else "half")
+        info.callMethodOrNull("setShowLogo", !fullScreen)
+        info.callMethodOrNull("setLogoUrl", "")
+        info.callMethodOrNull("setDuration", durationMs.coerceIn(300, 10000).toLong())
+        if (customBitmap != null) {
+            info.callMethodOrNull("setLocalBitmap", customBitmap)
+        }
+        HookEnv.logD("Patched BrandShowInfo (fullScreen=$fullScreen, durationMs=$durationMs, hasBitmap=${customBitmap != null})")
     }
 
     private fun installSkipRewardAd() {

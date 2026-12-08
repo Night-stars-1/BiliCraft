@@ -297,6 +297,7 @@ private fun BiliMiscNavigationHost(
                 store = store,
                 state = state,
                 onBack = goBack,
+                onShowMessage = showToast,
             )
             AppRoute.HOME_LAYOUT -> HomeLayoutSubPage(
                 store = store,
@@ -578,6 +579,7 @@ private fun HomePage(
 ) {
     val purifyAdCount = countEnabled(
         state.purifySplash,
+        state.customSplashEnabled,
         state.skipRewardAd,
         state.purifyStoryAd,
         state.purifyHomeFeed,

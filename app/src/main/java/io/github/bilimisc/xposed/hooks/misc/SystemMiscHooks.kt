@@ -35,16 +35,12 @@ object SystemMiscHooks {
         "com.bilibili.lib.ui.webview.BiliWebViewActivity",
     )
 
-    // Auth / payment / verification hosts that must stay in-app to avoid breaking login or pay
+    // Auth / verification URLs that must stay in-app (all *.bilibili.com hosts are already kept in-app)
     private val IN_APP_REQUIRED_URL_KEYWORDS = listOf(
-        "passport.bilibili.com",
-        "pay.bilibili.com",
         "geetest",
         "captcha",
         "oauth",
         "verify",
-        "account.bilibili.com",
-        "mall.bilibili.com/pay",
         "bilibili://",
     )
 
@@ -171,8 +167,11 @@ object SystemMiscHooks {
 
     private fun shouldOpenInExternalBrowser(url: String): Boolean {
         val lower = url.lowercase()
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) return false
+        val host = runCatching { Uri.parse(url).host?.lowercase() }.getOrNull().orEmpty()
+        if (host == "bilibili.com" || host.endsWith(".bilibili.com")) return false
         if (IN_APP_REQUIRED_URL_KEYWORDS.any { lower.contains(it) }) return false
-        return lower.startsWith("http://") || lower.startsWith("https://")
+        return true
     }
 
     private fun installDownloadThreadHook() {

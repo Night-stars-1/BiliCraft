@@ -209,6 +209,13 @@ object DexFinder {
     var symbols: ResolvedSymbols = ResolvedSymbols()
         private set
 
+    @Volatile
+    private var nativeLoaded: Boolean = false
+
+    fun markNativeLoaded() {
+        nativeLoaded = true
+    }
+
     fun resolveOrLoadCache(context: Context, apkPath: String): ResolvedSymbols {
         val (versionCode, lastUpdateTime) = getHostPackageMeta(context)
         val generation = HookEnv.config.dexCacheGeneration
@@ -217,6 +224,7 @@ object DexFinder {
         if (cacheFile.isFile) {
             val cached = runCatching { ResolvedSymbols.fromJson(cacheFile.readText()) }.getOrNull()
             if (cached != null &&
+                (cached.okHttpRealCallMethod.isNotEmpty() || cached.mossServiceClass.isNotEmpty()) &&
                 cached.schemaVersion == ResolvedSymbols.SCHEMA_VERSION &&
                 cached.hostVersionCode == versionCode &&
                 cached.hostLastUpdateTime == lastUpdateTime &&
@@ -235,7 +243,9 @@ object DexFinder {
         val elapsed = System.currentTimeMillis() - start
         HookEnv.logI("DexKit scan finished in ${elapsed}ms")
         symbols = resolved
-        runCatching { cacheFile.writeText(resolved.toJson()) }
+        if (resolved.okHttpRealCallMethod.isNotEmpty() || resolved.mossServiceClass.isNotEmpty()) {
+            runCatching { cacheFile.writeText(resolved.toJson()) }
+        }
         return resolved
     }
 
@@ -262,11 +272,14 @@ object DexFinder {
         hostLastUpdateTime: Long,
         cacheGeneration: Int,
     ): ResolvedSymbols {
-        try {
-            System.loadLibrary("dexkit")
-        } catch (t: Throwable) {
-            HookEnv.logE("Failed to load libdexkit.so", t)
-            return ResolvedSymbols(hostVersionCode, hostLastUpdateTime, BuildConfig.VERSION_CODE, cacheGeneration)
+        if (!nativeLoaded) {
+            try {
+                System.loadLibrary("dexkit")
+                nativeLoaded = true
+            } catch (t: Throwable) {
+                HookEnv.logE("Failed to load libdexkit.so", t)
+                return ResolvedSymbols(hostVersionCode, hostLastUpdateTime, BuildConfig.VERSION_CODE, cacheGeneration)
+            }
         }
 
         return DexKitBridge.create(apkPath).use { bridge ->

@@ -10,30 +10,71 @@ import android.os.Looper
 import android.util.Log
 import android.view.View
 import android.widget.Toast
+import io.github.bilimisc.config.HostConfigStore
 import io.github.bilimisc.config.MiscConfigState
-import io.github.libxposed.api.XposedInterface
-import io.github.libxposed.api.XposedModule
+import io.github.nightstars1.hookbridge.HookBridge
+import io.github.nightstars1.hookbridge.HookChain
+import io.github.nightstars1.hookbridge.HookFramework
 import java.lang.ref.WeakReference
 import java.lang.reflect.Constructor
 import java.lang.reflect.Executable
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 /**
- * Runtime context & pure libxposed API 102 helper layer.
+ * Thin adapter over [HookChain] preserving `chain.args` / `chain.thisObject` / `chain.proceed(...)`
+ * semantics across both LSPosed (libxposed API 101/102) and Zygisk (AndroidVMTools) backends.
+ */
+class BridgeHookChain(private val raw: HookChain) {
+    val executable: Executable get() = raw.executable
+    val thisObject: Any? get() = raw.thisObject
+    val argCount: Int get() = raw.argCount
+    val args: List<Any?> by lazy(LazyThreadSafetyMode.NONE) {
+        List(raw.argCount) { raw.arg(it) }
+    }
+
+    fun arg(index: Int): Any? = raw.arg(index)
+    fun proceed(): Any? = raw.proceed()
+    fun proceed(args: Array<Any?>): Any? = raw.proceed(args)
+}
+
+fun interface BridgeHooker {
+    @Throws(Throwable::class)
+    fun intercept(chain: BridgeHookChain): Any?
+}
+
+/**
+ * Runtime context & unified HookBridge helper layer (Zygisk + LSPosed API 101/102).
  *
- * Never touches legacy `de.robv.android.xposed` APIs (prohibited on targetApiVersion=102).
- * Properly releases threads, callbacks, and references during API 102 hot reload.
+ * Intentionally holds zero direct references to `io.github.libxposed.api.*` so the class
+ * verifies and loads cleanly under Zygisk where libxposed API is absent from the classpath.
  */
 object HookEnv {
     const val TAG = "BiliMisc"
 
     @Volatile
-    var module: XposedModule? = null
+    var frameworkName: String = ""
+
+    @Volatile
+    var frameworkVersion: String = ""
+
+    @Volatile
+    var frameworkApiVersion: Int = 0
+
+    @Volatile
+    var moduleApkPath: String = ""
+
+    @Volatile
+    var zygiskModuleDir: String = ""
+
+    @Volatile
+    var externalLogger: ((priority: Int, tag: String, msg: String, tr: Throwable?) -> Unit)? = null
+
+    @Volatile
+    var originInvoker: ((method: Method, thisObject: Any?, args: Array<out Any?>) -> Any?)? = null
 
     @Volatile
     lateinit var hostClassLoader: ClassLoader
@@ -50,14 +91,14 @@ object HookEnv {
     @Volatile
     var hostApkPath: String = ""
 
-    @Volatile
-    var config: MiscConfigState = MiscConfigState()
+    val isInHostProcess: Boolean
+        get() = HookBridge.framework != null
 
-    @Volatile
-    private var remotePrefs: SharedPreferences? = null
+    val isZygisk: Boolean
+        get() = HookBridge.framework == HookFramework.ZYGISK
 
-    @Volatile
-    private var prefsListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
+    val config: MiscConfigState
+        get() = HostConfigStore.currentConfig()
 
     @Volatile
     private var activityCallback: Application.ActivityLifecycleCallbacks? = null
@@ -75,24 +116,19 @@ object HookEnv {
     @Volatile
     private var ioExecutor: ExecutorService? = null
 
-    val mainHandler: Handler = Handler(Looper.getMainLooper())
+    @Volatile
+    private var mainHandlerRef: Handler? = null
 
-    private val handles = CopyOnWriteArrayList<XposedInterface.HookHandle>()
+    val mainHandler: Handler
+        get() = mainHandlerRef ?: synchronized(this) {
+            mainHandlerRef ?: Handler(Looper.getMainLooper()).also { mainHandlerRef = it }
+        }
+
     private val installedHookIds = ConcurrentHashMap.newKeySet<String>()
 
     fun hasHook(id: String): Boolean = id in installedHookIds
 
     fun hasHookPrefix(prefix: String): Boolean = installedHookIds.any { it.startsWith(prefix) }
-
-    fun attachRemotePreferences(prefs: SharedPreferences) {
-        remotePrefs = prefs
-        config = MiscConfigState.from(prefs)
-        val listener = SharedPreferences.OnSharedPreferenceChangeListener { sp, _ ->
-            runCatching { config = MiscConfigState.from(sp) }
-        }
-        prefsListener = listener
-        runCatching { prefs.registerOnSharedPreferenceChangeListener(listener) }
-    }
 
     fun attachApplication(app: Application) {
         hostContext = app.applicationContext ?: app
@@ -120,7 +156,7 @@ object HookEnv {
             override fun onActivityDestroyed(activity: Activity) {
                 if (topActivityRef.get() === activity) {
                     onNonMainActivityCreated = null
-        topActivityRef = WeakReference(null)
+                    topActivityRef = WeakReference(null)
                 }
             }
         }
@@ -161,28 +197,28 @@ object HookEnv {
     }
 
     fun logI(msg: String) {
-        module?.log(Log.INFO, TAG, msg) ?: Log.i(TAG, msg)
+        externalLogger?.invoke(Log.INFO, TAG, msg, null) ?: Log.i(TAG, msg)
     }
 
     fun logD(msg: String) {
         if (config.debugLog) {
-            module?.log(Log.DEBUG, TAG, msg) ?: Log.d(TAG, msg)
+            externalLogger?.invoke(Log.DEBUG, TAG, msg, null) ?: Log.d(TAG, msg)
         }
     }
 
     fun logW(msg: String, tr: Throwable? = null) {
-        val m = module
-        if (m != null) {
-            if (tr != null) m.log(Log.WARN, TAG, msg, tr) else m.log(Log.WARN, TAG, msg)
+        val ext = externalLogger
+        if (ext != null) {
+            ext.invoke(Log.WARN, TAG, msg, tr)
         } else {
             if (tr != null) Log.w(TAG, msg, tr) else Log.w(TAG, msg)
         }
     }
 
     fun logE(msg: String, tr: Throwable? = null) {
-        val m = module
-        if (m != null) {
-            if (tr != null) m.log(Log.ERROR, TAG, msg, tr) else m.log(Log.ERROR, TAG, msg)
+        val ext = externalLogger
+        if (ext != null) {
+            ext.invoke(Log.ERROR, TAG, msg, tr)
         } else {
             if (tr != null) Log.e(TAG, msg, tr) else Log.e(TAG, msg)
         }
@@ -191,33 +227,24 @@ object HookEnv {
     fun hook(
         executable: Executable,
         id: String? = null,
-        priority: Int = XposedInterface.PRIORITY_DEFAULT,
-        exceptionMode: XposedInterface.ExceptionMode = XposedInterface.ExceptionMode.PROTECTIVE,
-        hooker: XposedInterface.Hooker,
-    ): XposedInterface.HookHandle? {
-        val m = module ?: return null
+        hooker: BridgeHooker,
+    ): Boolean {
+        if (HookBridge.framework == null) return false
         return runCatching {
-            val builder = m.hook(executable)
-                .setPriority(priority)
-                .setExceptionMode(exceptionMode)
-            if (id != null && m.apiVersion >= XposedInterface.API_102) {
-                builder.setId(id)
+            HookBridge.hook(executable) { raw ->
+                hooker.intercept(BridgeHookChain(raw))
             }
-            builder.intercept(hooker).also {
-                handles.add(it)
-                if (id != null) installedHookIds.add(id)
-            }
+            if (id != null) installedHookIds.add(id)
+            true
         }.onFailure {
             logW("Failed to hook ${executable.declaringClass.name}#${executable.name}", it)
-        }.getOrNull()
+        }.getOrDefault(false)
     }
 
     fun invokeOrigin(method: Method, thisObject: Any?, vararg args: Any?): Any? {
-        val m = module
-        return if (m != null) {
-            m.getInvoker(method)
-                .setType(XposedInterface.Invoker.Type.ORIGIN)
-                .invoke(thisObject, *args)
+        val invoker = originInvoker
+        return if (invoker != null) {
+            invoker(method, thisObject, args)
         } else {
             method.isAccessible = true
             method.invoke(thisObject, *args)
@@ -237,24 +264,14 @@ object HookEnv {
         }
         activityCallback = null
 
-        runCatching {
-            val sp = remotePrefs
-            val listener = prefsListener
-            if (sp != null && listener != null) {
-                sp.unregisterOnSharedPreferenceChangeListener(listener)
-            }
-        }
-        prefsListener = null
-        remotePrefs = null
-
-        runCatching { mainHandler.removeCallbacksAndMessages(null) }
+        runCatching { mainHandlerRef?.removeCallbacksAndMessages(null) }
         runCatching { ioExecutor?.shutdownNow() }
         ioExecutor = null
         onNonMainActivityCreated = null
         topActivityRef = WeakReference(null)
-        handles.clear()
         installedHookIds.clear()
-        module = null
+        externalLogger = null
+        originInvoker = null
     }
 }
 

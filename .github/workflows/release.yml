@@ -38,11 +38,11 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Install Android SDK 37.0 & Build-Tools 37.0.0
+      - name: Install Android SDK 37.0, Build-Tools 37.0.0, NDK & CMake
         run: |
           SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
-          "$SDKMANAGER" "platforms;android-37.0" "build-tools;37.0.0"
+          "$SDKMANAGER" "platforms;android-37.0" "build-tools;37.0.0" "ndk;28.2.13676358" "cmake;3.22.1"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -86,6 +86,12 @@ jobs:
           APK_NAME="BiliCraft-${VER}.apk"
           cp app/build/outputs/apk/release/app-release.apk "${OUT_DIR}/${APK_NAME}"
           (cd "$OUT_DIR" && sha256sum "$APK_NAME" > "${APK_NAME}.sha256")
+          ZIP_SRC=$(ls app/build/outputs/magisk/release/*.zip 2>/dev/null | head -n 1 || true)
+          if [ -n "$ZIP_SRC" ] && [ -f "$ZIP_SRC" ]; then
+            ZIP_NAME="BiliCraft-zygisk-${VER}.zip"
+            cp "$ZIP_SRC" "${OUT_DIR}/${ZIP_NAME}"
+            (cd "$OUT_DIR" && sha256sum "$ZIP_NAME" > "${ZIP_NAME}.sha256")
+          fi
           echo "out_dir=${OUT_DIR}" >> "$GITHUB_OUTPUT"
           echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
           ls -lh "$OUT_DIR"
@@ -93,18 +99,14 @@ jobs:
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ steps.assets.outputs.apk_name }}
+          name: BiliCraft-release-${{ steps.meta.outputs.tag || github.sha }}
           path: ${{ steps.assets.outputs.out_dir }}/*
 
-      - name: Upload APK to GitHub Release
+      - name: Upload assets to GitHub Release
         if: steps.meta.outputs.tag != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.meta.outputs.tag }}
           OUT_DIR: ${{ steps.assets.outputs.out_dir }}
-          APK_NAME: ${{ steps.assets.outputs.apk_name }}
         run: |
-          gh release upload "$TAG" \
-            "${OUT_DIR}/${APK_NAME}" \
-            "${OUT_DIR}/${APK_NAME}.sha256" \
-            --clobber
+          gh release upload "$TAG" "${OUT_DIR}"/* --clobber

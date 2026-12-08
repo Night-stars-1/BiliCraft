@@ -6,8 +6,11 @@ import android.content.Context
 import android.database.Cursor
 import android.net.Uri
 import android.os.Bundle
+import io.github.nightstars1.hookbridge.HookBridge
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Lightweight metadata-only ContentProvider that lets Bilibili report its live menu/tab items
@@ -28,6 +31,73 @@ class CatalogProvider : ContentProvider() {
         const val KEY_SPACE_TABS = "space_tabs"
         const val KEY_FEATURE_HEALTH = "feature_health"
         const val EXTRA_JSON = "json"
+
+        private const val HOST_DIR_NAME = "bilimisc"
+        private const val HOST_FILE_NAME = "catalog.json"
+        private val hostCache = ConcurrentHashMap<String, String>()
+        private val hostFileLock = Any()
+
+        /**
+         * Stores live catalog / feature health directly inside the host process (memory +
+         * host-private JSON file) so host-launched settings read it with zero IPC, while
+         * also best-effort mirroring to the standalone module ContentProvider if installed.
+         */
+        fun updateFromHost(context: Context, key: String, json: String) {
+            if (key.isEmpty() || json.isEmpty()) return
+            hostCache[key] = json
+            synchronized(hostFileLock) {
+                runCatching {
+                    val dir = File(context.filesDir, HOST_DIR_NAME).apply { mkdirs() }
+                    val file = File(dir, HOST_FILE_NAME)
+                    val jo = if (file.exists()) {
+                        runCatching { JSONObject(file.readText(Charsets.UTF_8)) }.getOrDefault(JSONObject())
+                    } else {
+                        JSONObject()
+                    }
+                    jo.put(key, json)
+                    val tmp = File(dir, "$HOST_FILE_NAME.tmp.${android.os.Process.myPid()}")
+                    tmp.writeText(jo.toString(), Charsets.UTF_8)
+                    if (!tmp.renameTo(file)) {
+                        file.writeText(jo.toString(), Charsets.UTF_8)
+                        tmp.delete()
+                    }
+                }
+            }
+            // Best-effort sync to standalone module app only if its provider is installed
+            runCatching {
+                if (context.packageManager.resolveContentProvider(AUTHORITY, 0) != null) {
+                    context.contentResolver.call(
+                        URI,
+                        METHOD_UPDATE,
+                        key,
+                        Bundle().apply { putString(EXTRA_JSON, json) },
+                    )
+                }
+            }
+        }
+
+        private fun readRaw(context: Context, key: String): String {
+            if (HookBridge.framework != null) {
+                hostCache[key]?.let { if (it.isNotEmpty()) return it }
+                synchronized(hostFileLock) {
+                    val file = File(File(context.filesDir, HOST_DIR_NAME), HOST_FILE_NAME)
+                    if (file.exists()) {
+                        runCatching {
+                            val jo = JSONObject(file.readText(Charsets.UTF_8))
+                            val keys = jo.keys()
+                            while (keys.hasNext()) {
+                                val k = keys.next()
+                                val v = jo.optString(k, "")
+                                if (v.isNotEmpty()) hostCache[k] = v
+                            }
+                        }
+                    }
+                }
+                return hostCache[key].orEmpty()
+            }
+            return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(key, "") ?: ""
+        }
 
         data class MineSectionCatalog(val title: String, val items: List<String>)
 
@@ -60,8 +130,7 @@ class CatalogProvider : ContentProvider() {
         }
 
         fun loadMineSections(context: Context): List<MineSectionCatalog> {
-            val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .getString(KEY_MINE_SECTIONS, "") ?: ""
+            val raw = readRaw(context, KEY_MINE_SECTIONS)
             if (raw.isEmpty()) return emptyList()
             return runCatching {
                 val arr = JSONArray(raw)
@@ -83,8 +152,7 @@ class CatalogProvider : ContentProvider() {
         }
 
         fun loadStringList(context: Context, key: String): List<String> {
-            val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .getString(key, "") ?: ""
+            val raw = readRaw(context, key)
             if (raw.isEmpty()) return emptyList()
             return runCatching {
                 val arr = JSONArray(raw)
@@ -134,8 +202,7 @@ class CatalogProvider : ContentProvider() {
         }
 
         fun loadFeatureHealth(context: Context): FeatureHealthReport {
-            val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .getString(KEY_FEATURE_HEALTH, "") ?: ""
+            val raw = readRaw(context, KEY_FEATURE_HEALTH)
             if (raw.isEmpty()) return FeatureHealthReport()
             return runCatching {
                 val root = JSONObject(raw)

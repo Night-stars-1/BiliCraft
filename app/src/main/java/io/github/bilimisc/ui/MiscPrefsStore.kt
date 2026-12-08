@@ -9,8 +9,10 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import io.github.bilimisc.App
+import io.github.bilimisc.config.HostConfigStore
 import io.github.bilimisc.config.MiscConfigState
 import io.github.bilimisc.config.MiscPrefs
+import io.github.bilimisc.xposed.util.HookEnv
 import io.github.libxposed.service.XposedService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -18,40 +20,76 @@ import kotlinx.coroutines.flow.asStateFlow
 
 data class FrameworkStatus(
     val active: Boolean = false,
+    val inHostMode: Boolean = false,
     val frameworkName: String = "",
     val frameworkVersion: String = "",
     val apiVersion: Int = 0,
     val supportsRemotePrefs: Boolean = false,
     val scope: List<String> = emptyList(),
     val runningProcesses: List<String> = emptyList(),
+    val hostProcessName: String = "",
+    val configStorageLabel: String = "",
 )
 
 /**
- * Coordinates Miuix UI state with libxposed API 102 XposedService & RemotePreferences.
+ * Coordinates Miuix UI state across:
+ * 1. Host-process mode (`hookbridge-activity`): directly manages host-private JSON config
+ *    ([HostConfigStore]) for both LSPosed and Zygisk with zero-latency effect.
+ * 2. Standalone app mode: reads libxposed API 102 XposedService status & local fallback.
  */
 class MiscPrefsStore(private val context: Context) {
     private val mainHandler = Handler(Looper.getMainLooper())
+    val inHostMode: Boolean = HookEnv.isInHostProcess
 
-    private val _config = MutableStateFlow(MiscConfigState())
+    private val _config = MutableStateFlow(
+        if (inHostMode) HostConfigStore.currentConfig() else MiscConfigState(),
+    )
     val config: StateFlow<MiscConfigState> = _config.asStateFlow()
 
-    private val _status = MutableStateFlow(FrameworkStatus())
+    private val _status = MutableStateFlow(FrameworkStatus(inHostMode = inHostMode))
     val status: StateFlow<FrameworkStatus> = _status.asStateFlow()
 
-    private var currentPrefs: SharedPreferences = App.getActivePreferences(context)
+    private var currentPrefs: SharedPreferences? =
+        if (inHostMode) null else App.getActivePreferences(context)
     private var currentService: XposedService? = null
 
     init {
-        refreshFromService(App.xposedService.value)
+        refreshFromService(if (inHostMode) null else App.xposedService.value)
     }
 
     fun refreshFromService(service: XposedService?) {
+        if (inHostMode) {
+            _config.value = HostConfigStore.reload()
+            val pkg = HookEnv.hostPackageName.ifEmpty { context.packageName }
+            val proc = HookEnv.hostProcessName.ifEmpty { pkg }
+            val fwName = HookEnv.frameworkName.ifEmpty { if (HookEnv.isZygisk) "Zygisk" else "LSPosed" }
+            val fwVer = HookEnv.frameworkVersion
+            _status.value = FrameworkStatus(
+                active = true,
+                inHostMode = true,
+                frameworkName = fwName,
+                frameworkVersion = fwVer,
+                apiVersion = HookEnv.frameworkApiVersion,
+                supportsRemotePrefs = true,
+                scope = listOf(pkg),
+                runningProcesses = listOf(proc),
+                hostProcessName = proc,
+                configStorageLabel = "宿主私有 JSON",
+            )
+            return
+        }
+
         currentService = service
-        currentPrefs = App.getActivePreferences(context, service)
-        _config.value = MiscConfigState.from(currentPrefs)
+        val prefs = App.getActivePreferences(context, service)
+        currentPrefs = prefs
+        _config.value = MiscConfigState.from(prefs)
 
         if (service == null) {
-            _status.value = FrameworkStatus(active = false)
+            _status.value = FrameworkStatus(
+                active = false,
+                inHostMode = false,
+                configStorageLabel = "请在 B 站内管理",
+            )
             return
         }
 
@@ -64,31 +102,48 @@ class MiscPrefsStore(private val context: Context) {
         val props = runCatching { service.frameworkProperties }.getOrDefault(0L)
         _status.value = FrameworkStatus(
             active = true,
+            inHostMode = false,
             frameworkName = runCatching { service.frameworkName }.getOrDefault("LSPosed"),
             frameworkVersion = runCatching { service.frameworkVersion }.getOrDefault(""),
             apiVersion = apiVer,
             supportsRemotePrefs = (props and XposedService.PROP_CAP_REMOTE) != 0L,
             scope = runCatching { service.scope }.getOrDefault(emptyList()),
             runningProcesses = targets,
+            configStorageLabel = "宿主内管理 (推荐)",
         )
     }
 
     fun setBoolean(key: String, value: Boolean) {
-        currentPrefs.edit().putBoolean(key, value).apply()
-        mirrorToLocalIfRemote { putBoolean(key, value) }
-        _config.value = MiscConfigState.from(currentPrefs)
+        if (inHostMode) {
+            _config.value = HostConfigStore.setBoolean(context, key, value)
+            return
+        }
+        val prefs = currentPrefs ?: return
+        prefs.edit().putBoolean(key, value).apply()
+        mirrorToLocalIfRemote(prefs) { putBoolean(key, value) }
+        _config.value = MiscConfigState.from(prefs)
     }
 
     fun setInt(key: String, value: Int) {
-        currentPrefs.edit().putInt(key, value).apply()
-        mirrorToLocalIfRemote { putInt(key, value) }
-        _config.value = MiscConfigState.from(currentPrefs)
+        if (inHostMode) {
+            _config.value = HostConfigStore.setInt(context, key, value)
+            return
+        }
+        val prefs = currentPrefs ?: return
+        prefs.edit().putInt(key, value).apply()
+        mirrorToLocalIfRemote(prefs) { putInt(key, value) }
+        _config.value = MiscConfigState.from(prefs)
     }
 
     fun setString(key: String, value: String) {
-        currentPrefs.edit().putString(key, value).apply()
-        mirrorToLocalIfRemote { putString(key, value) }
-        _config.value = MiscConfigState.from(currentPrefs)
+        if (inHostMode) {
+            _config.value = HostConfigStore.setString(context, key, value)
+            return
+        }
+        val prefs = currentPrefs ?: return
+        prefs.edit().putString(key, value).apply()
+        mirrorToLocalIfRemote(prefs) { putString(key, value) }
+        _config.value = MiscConfigState.from(prefs)
     }
 
     fun rebuildDexCache(): Int {
@@ -98,20 +153,66 @@ class MiscPrefsStore(private val context: Context) {
     }
 
     fun resetAllSettings() {
-        val keepTheme = _config.value.themeMode
-        val keepGen = _config.value.dexCacheGeneration
-        currentPrefs.edit().clear()
+        val cur = _config.value
+        val keepUiStyle = cur.uiStyle
+        val keepTheme = cur.themeMode
+        val keepKeyColor = cur.themeKeyColor
+        val keepColorSpec = cur.themeColorSpec
+        val keepPaletteStyle = cur.themePaletteStyle
+        val keepGen = cur.dexCacheGeneration
+        if (inHostMode) {
+            _config.value = HostConfigStore.resetAll(
+                context,
+                keepUiStyle,
+                keepTheme,
+                keepKeyColor,
+                keepColorSpec,
+                keepPaletteStyle,
+                keepGen,
+            )
+            return
+        }
+        val prefs = currentPrefs ?: return
+        prefs.edit().clear()
             .putBoolean(MiscPrefs.KEY_FIX_SPACE, true)
+            .putInt(MiscPrefs.KEY_UI_STYLE, keepUiStyle)
             .putInt(MiscPrefs.KEY_THEME_MODE, keepTheme)
+            .putInt(MiscPrefs.KEY_THEME_KEY_COLOR, keepKeyColor)
+            .putInt(MiscPrefs.KEY_THEME_COLOR_SPEC, keepColorSpec)
+            .putInt(MiscPrefs.KEY_THEME_PALETTE_STYLE, keepPaletteStyle)
             .putInt(MiscPrefs.KEY_DEX_CACHE_GENERATION, keepGen)
             .apply()
-        mirrorToLocalIfRemote {
+        mirrorToLocalIfRemote(prefs) {
             clear()
             putBoolean(MiscPrefs.KEY_FIX_SPACE, true)
+            putInt(MiscPrefs.KEY_UI_STYLE, keepUiStyle)
             putInt(MiscPrefs.KEY_THEME_MODE, keepTheme)
+            putInt(MiscPrefs.KEY_THEME_KEY_COLOR, keepKeyColor)
+            putInt(MiscPrefs.KEY_THEME_COLOR_SPEC, keepColorSpec)
+            putInt(MiscPrefs.KEY_THEME_PALETTE_STYLE, keepPaletteStyle)
             putInt(MiscPrefs.KEY_DEX_CACHE_GENERATION, keepGen)
         }
-        _config.value = MiscConfigState.from(currentPrefs)
+        _config.value = MiscConfigState.from(prefs)
+    }
+
+    fun launchBilibiliApp(onMessage: (String) -> Unit) {
+        val installedPkg = MiscPrefs.TARGET_PACKAGES.firstOrNull { isPackageInstalled(it) }
+        if (installedPkg == null) {
+            onMessage("未检测到已安装的哔哩哔哩客户端")
+            return
+        }
+        val launchIntent = context.packageManager.getLaunchIntentForPackage(installedPkg)?.apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (launchIntent == null) {
+            onMessage("无法获取哔哩哔哩启动入口")
+            return
+        }
+        runCatching {
+            context.startActivity(launchIntent)
+        }.onFailure { err ->
+            onMessage("无法打开哔哩哔哩：${err.message}")
+        }
     }
 
     fun requestBilibiliScope(onMessage: (String) -> Unit) {
@@ -184,7 +285,11 @@ class MiscPrefsStore(private val context: Context) {
             onMessage("链接格式无效")
             return
         }
-        val installedPkg = MiscPrefs.TARGET_PACKAGES.firstOrNull { isPackageInstalled(it) }
+        val installedPkg = if (inHostMode) {
+            HookEnv.hostPackageName.ifEmpty { context.packageName }
+        } else {
+            MiscPrefs.TARGET_PACKAGES.firstOrNull { isPackageInstalled(it) }
+        }
         val intent = Intent(Intent.ACTION_VIEW, uri).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             if (installedPkg != null) setPackage(installedPkg)
@@ -192,7 +297,6 @@ class MiscPrefsStore(private val context: Context) {
         runCatching {
             context.startActivity(intent)
         }.onFailure {
-            // Retry without explicit package name
             runCatching {
                 context.startActivity(
                     Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -213,9 +317,12 @@ class MiscPrefsStore(private val context: Context) {
         true
     }.getOrDefault(false)
 
-    private inline fun mirrorToLocalIfRemote(block: SharedPreferences.Editor.() -> Unit) {
+    private inline fun mirrorToLocalIfRemote(
+        activePrefs: SharedPreferences,
+        block: SharedPreferences.Editor.() -> Unit,
+    ) {
         val local = context.getSharedPreferences(MiscPrefs.PREFS_GROUP, Context.MODE_PRIVATE)
-        if (local !== currentPrefs) {
+        if (local !== activePrefs) {
             local.edit().apply(block).apply()
         }
     }

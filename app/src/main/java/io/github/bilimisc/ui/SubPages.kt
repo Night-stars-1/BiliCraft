@@ -48,37 +48,40 @@ import io.github.bilimisc.BuildConfig
 import io.github.bilimisc.config.CatalogProvider
 import io.github.bilimisc.config.MiscConfigState
 import io.github.bilimisc.config.MiscPrefs
-import top.yukonga.miuix.kmp.basic.BasicComponent
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.Card
+import io.github.bilimisc.ui.adaptive.AdaptiveScaffold
+import io.github.bilimisc.ui.adaptive.ArrowPreference
+import io.github.bilimisc.ui.adaptive.BasicComponent
+import io.github.bilimisc.ui.adaptive.ButtonDefaults
+import io.github.bilimisc.ui.adaptive.Card
+import io.github.bilimisc.ui.adaptive.LocalUiStyle
+import io.github.bilimisc.ui.adaptive.MaterialSingleChoiceDialog
+import io.github.bilimisc.ui.adaptive.Slider
+import io.github.bilimisc.ui.adaptive.SliderPreference
+import io.github.bilimisc.ui.adaptive.SmallTitle
+import io.github.bilimisc.ui.adaptive.Switch
+import io.github.bilimisc.ui.adaptive.SwitchPreference
+import io.github.bilimisc.ui.adaptive.TextButton
+import io.github.bilimisc.ui.adaptive.TextField
+import io.github.bilimisc.ui.adaptive.UiStyle
+import io.github.bilimisc.ui.adaptive.WindowDialog
+import io.github.bilimisc.ui.adaptive.WindowDropdownPreference
+import io.github.bilimisc.ui.adaptive.appBackgroundColor
+import io.github.bilimisc.ui.adaptive.appOnSurfaceColor
+import io.github.bilimisc.ui.adaptive.appOnSurfaceVariantColor
+import io.github.bilimisc.ui.adaptive.appSurfaceContainerHighColor
 import top.yukonga.miuix.kmp.basic.DropdownArrowEndAction
 import top.yukonga.miuix.kmp.basic.DropdownImpl
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.ListPopupColumn
-import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.PopupPositionProvider
-import top.yukonga.miuix.kmp.basic.Scaffold
-import top.yukonga.miuix.kmp.basic.Slider
-import top.yukonga.miuix.kmp.basic.SmallTitle
-import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.basic.TextField
-import top.yukonga.miuix.kmp.basic.TopAppBar
-import top.yukonga.miuix.kmp.basic.rememberTopAppBarState
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.basic.ArrowRight
 import top.yukonga.miuix.kmp.icon.basic.SearchCleanup
-import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.icon.extended.Help
 import top.yukonga.miuix.kmp.icon.extended.Search
-import top.yukonga.miuix.kmp.preference.ArrowPreference
-import top.yukonga.miuix.kmp.preference.SliderPreference
-import top.yukonga.miuix.kmp.preference.SwitchPreference
-import top.yukonga.miuix.kmp.preference.WindowDropdownPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.window.WindowDialog
 import top.yukonga.miuix.kmp.window.WindowListPopup
 import kotlin.math.roundToInt
 
@@ -89,30 +92,12 @@ internal fun SubPageScaffold(
     actions: @Composable RowScope.() -> Unit = {},
     content: @Composable (PaddingValues, Modifier) -> Unit,
 ) {
-    val scrollBehavior = MiuixScrollBehavior(rememberTopAppBarState())
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = title,
-                scrollBehavior = scrollBehavior,
-                navigationIcon = {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.padding(start = 12.dp),
-                    ) {
-                        Icon(
-                            imageVector = MiuixIcons.Regular.Back,
-                            contentDescription = "返回",
-                            tint = MiuixTheme.colorScheme.onSurface,
-                        )
-                    }
-                },
-                actions = actions,
-            )
-        },
-    ) { innerPadding ->
-        content(innerPadding, Modifier.nestedScroll(scrollBehavior.nestedScrollConnection))
-    }
+    AdaptiveScaffold(
+        title = title,
+        onBack = onBack,
+        actions = actions,
+        content = content,
+    )
 }
 
 /* ---------- 0. Purification, Ad Removal & Layout Sub-pages (19 new items) ---------- */
@@ -122,7 +107,7 @@ internal fun MutedEndText(text: String) {
     Text(
         text = text,
         style = MiuixTheme.textStyles.body2,
-        color = MiuixTheme.colorScheme.onSurfaceVariantActions,
+        color = appOnSurfaceVariantColor(),
     )
 }
 
@@ -130,7 +115,7 @@ internal fun MutedEndText(text: String) {
 private fun compatAccentColor(
     issue: CatalogProvider.Companion.FeatureCompatIssue,
 ): Color {
-    val isDark = MiuixTheme.colorScheme.background.luminance() < 0.5f
+    val isDark = appBackgroundColor().luminance() < 0.5f
     val isUnmatched = issue.level >= 2
     return when {
         isUnmatched && isDark -> Color(0xFFFCA5A5)
@@ -408,6 +393,7 @@ internal fun CompatDropdownPreference(
     } else {
         var expanded by remember { mutableStateOf(false) }
         val selectedLabel = items.getOrElse(selectedIndex) { "" }
+        val isMaterial = LocalUiStyle.current == UiStyle.MATERIAL
         BasicComponent(
             endActions = {
                 Box {
@@ -415,26 +401,28 @@ internal fun CompatDropdownPreference(
                         MutedEndText(selectedLabel)
                         Spacer(modifier = Modifier.width(6.dp))
                         DropdownArrowEndAction(
-                            actionColor = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                            actionColor = appOnSurfaceVariantColor(),
                         )
                     }
-                    WindowListPopup(
-                        show = expanded,
-                        alignment = PopupPositionProvider.Align.TopEnd,
-                        onDismissRequest = { expanded = false },
-                    ) {
-                        ListPopupColumn {
-                            items.forEachIndexed { idx, label ->
-                                DropdownImpl(
-                                    text = label,
-                                    optionSize = items.size,
-                                    isSelected = idx == selectedIndex,
-                                    index = idx,
-                                    onSelectedIndexChange = { picked ->
-                                        expanded = false
-                                        onSelectedIndexChange(picked)
-                                    },
-                                )
+                    if (!isMaterial) {
+                        WindowListPopup(
+                            show = expanded,
+                            alignment = PopupPositionProvider.Align.TopEnd,
+                            onDismissRequest = { expanded = false },
+                        ) {
+                            ListPopupColumn {
+                                items.forEachIndexed { idx, label ->
+                                    DropdownImpl(
+                                        text = label,
+                                        optionSize = items.size,
+                                        isSelected = idx == selectedIndex,
+                                        index = idx,
+                                        onSelectedIndexChange = { picked ->
+                                            expanded = false
+                                            onSelectedIndexChange(picked)
+                                        },
+                                    )
+                                }
                             }
                         }
                     }
@@ -448,6 +436,19 @@ internal fun CompatDropdownPreference(
                 summary = summary,
                 issue = issue,
                 hostVersion = health.hostVersion,
+            )
+        }
+        if (isMaterial) {
+            MaterialSingleChoiceDialog(
+                show = expanded,
+                title = title,
+                items = items,
+                selectedIndex = selectedIndex,
+                onSelect = { picked ->
+                    expanded = false
+                    onSelectedIndexChange(picked)
+                },
+                onDismissRequest = { expanded = false },
             )
         }
     }
@@ -1195,7 +1196,7 @@ internal fun ShareSystemSubPage(
                     )
                     CompatSwitchPreference(
                         title = "外部浏览器打开",
-                        summary = "自动放行登录与验证页",
+                        summary = "仅站外链接，保留 bilibili.com 站内打开",
                         featureKey = MiscPrefs.KEY_FORCE_BROWSER,
                         checked = state.forceBrowser,
                         onCheckedChange = { store.setBoolean(MiscPrefs.KEY_FORCE_BROWSER, it) },
@@ -1354,20 +1355,39 @@ internal fun ModuleStatusSubPage(
                 ) {
                     StatusInfoRow(
                         label = "状态",
-                        value = if (status.active) "已激活" else "未激活",
+                        value = when {
+                            status.inHostMode -> "宿主内已激活"
+                            status.active -> "已激活"
+                            else -> "未激活"
+                        },
                         valueColor = if (status.active) activeColor else warnColor,
                     )
                     StatusInfoRow(
+                        label = "运行模式",
+                        value = if (status.inHostMode) "宿主进程内 (HookBridge)" else "独立界面",
+                    )
+                    StatusInfoRow(
                         label = "框架",
-                        value = if (status.active) "${status.frameworkName} ${status.frameworkVersion}" else "未连接",
+                        value = if (status.active) {
+                            "${status.frameworkName} ${status.frameworkVersion}".trim()
+                        } else {
+                            "未连接"
+                        },
                     )
                     StatusInfoRow(
-                        label = "API",
-                        value = if (status.active) "${status.apiVersion}" else "102",
+                        label = "接口",
+                        value = when {
+                            status.apiVersion > 0 -> "libxposed API ${status.apiVersion}"
+                            status.inHostMode -> "Zygisk (AndroidVMTools)"
+                            else -> "HookBridge"
+                        },
                     )
                     StatusInfoRow(
-                        label = "远程配置",
-                        value = if (status.active && status.supportsRemotePrefs) "已同步" else "待连接",
+                        label = "配置存储",
+                        value = status.configStorageLabel.ifEmpty {
+                            if (status.inHostMode) "宿主私有 JSON" else "远程/本地配置"
+                        },
+                        summary = if (status.inHostMode) "自动同步至 :web 与 :download 子进程" else null,
                     )
                     StatusInfoRow(
                         label = "作用域",
@@ -1491,7 +1511,7 @@ internal fun ModuleStatusSubPage(
                 }
             }
 
-            if (status.active) {
+            if (status.active && !status.inHostMode) {
                 item(key = "api102_actions") {
                     Spacer(modifier = Modifier.height(12.dp))
                     Row(
@@ -1626,17 +1646,54 @@ internal fun AppearanceSubPage(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "appearance_card") {
+                val isMaterial = state.uiStyle == 1
+                val isMonet = state.themeMode in 3..5
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp),
                 ) {
                     WindowDropdownPreference(
+                        title = "界面风格",
+                        summary = "实时切换 HyperOS (Miuix) 与 Material 3 界面组件",
+                        items = MiscPrefs.UI_STYLES,
+                        selectedIndex = state.uiStyle.coerceIn(0, MiscPrefs.UI_STYLES.lastIndex),
+                        onSelectedIndexChange = { idx -> store.setInt(MiscPrefs.KEY_UI_STYLE, idx) },
+                    )
+                    WindowDropdownPreference(
                         title = "配色模式",
+                        summary = when {
+                            isMaterial -> "控制浅色 / 深色与动态取色"
+                            isMonet -> "MD3 Monet 动态色彩体系"
+                            else -> "HyperOS 原生配色"
+                        },
                         items = MiscPrefs.THEME_MODES,
-                        selectedIndex = state.themeMode,
+                        selectedIndex = state.themeMode.coerceIn(0, MiscPrefs.THEME_MODES.lastIndex),
                         onSelectedIndexChange = { idx -> store.setInt(MiscPrefs.KEY_THEME_MODE, idx) },
                     )
+                    if (isMaterial || isMonet) {
+                        WindowDropdownPreference(
+                            title = if (isMaterial) "主题色源" else "莫奈取色源",
+                            summary = if (state.themeKeyColor == 0) "Android 12+ 自动读取系统壁纸主色" else "使用固定种子色生成 MD3 配色",
+                            items = MiscPrefs.THEME_KEY_COLORS,
+                            selectedIndex = state.themeKeyColor.coerceIn(0, MiscPrefs.THEME_KEY_COLORS.lastIndex),
+                            onSelectedIndexChange = { idx -> store.setInt(MiscPrefs.KEY_THEME_KEY_COLOR, idx) },
+                        )
+                    }
+                    if (!isMaterial && isMonet) {
+                        WindowDropdownPreference(
+                            title = "MD3 色彩规范",
+                            items = MiscPrefs.THEME_COLOR_SPECS,
+                            selectedIndex = state.themeColorSpec.coerceIn(0, MiscPrefs.THEME_COLOR_SPECS.lastIndex),
+                            onSelectedIndexChange = { idx -> store.setInt(MiscPrefs.KEY_THEME_COLOR_SPEC, idx) },
+                        )
+                        WindowDropdownPreference(
+                            title = "调色板风格",
+                            items = MiscPrefs.THEME_PALETTE_STYLES,
+                            selectedIndex = state.themePaletteStyle.coerceIn(0, MiscPrefs.THEME_PALETTE_STYLES.lastIndex),
+                            onSelectedIndexChange = { idx -> store.setInt(MiscPrefs.KEY_THEME_PALETTE_STYLE, idx) },
+                        )
+                    }
                 }
             }
 
@@ -2142,6 +2199,13 @@ internal fun SearchSubPage(
             path = "模块状态",
             route = AppRoute.MODULE_STATUS,
             keywords = listOf("状态", "日志", "Dex", "缓存", "LSPosed"),
+        ),
+        SearchSettingItem(
+            title = "界面风格",
+            path = "外观与关于",
+            route = AppRoute.APPEARANCE,
+            status = MiscPrefs.UI_STYLES[state.uiStyle.coerceIn(0, MiscPrefs.UI_STYLES.lastIndex)],
+            keywords = listOf("Miuix", "Material", "MD3", "HyperOS", "风格", "外观"),
         ),
         SearchSettingItem(
             title = "配色模式",

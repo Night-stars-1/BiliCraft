@@ -9,5 +9,7 @@
 -keep class org.luckypray.dexkit.** { *; }
 -dontwarn org.luckypray.dexkit.**
 
-# Keep reflection proxy & hook classes if referenced
+# Keep reflection proxy, hook entries & host-launched ModuleActivity
 -keep class io.github.bilimisc.xposed.BiliMiscModule { *; }
+-keep class io.github.bilimisc.xposed.ZygiskEntry { *; }
+-keep class io.github.bilimisc.ui.MainActivity { *; }

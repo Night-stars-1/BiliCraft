@@ -28,23 +28,23 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.bilimisc.config.MiscConfigState
 import io.github.bilimisc.config.MiscPrefs
-import top.yukonga.miuix.kmp.basic.BasicComponent
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.Card
+import io.github.bilimisc.ui.adaptive.ArrowPreference
+import io.github.bilimisc.ui.adaptive.BasicComponent
+import io.github.bilimisc.ui.adaptive.ButtonDefaults
+import io.github.bilimisc.ui.adaptive.Card
+import io.github.bilimisc.ui.adaptive.SliderPreference
+import io.github.bilimisc.ui.adaptive.SmallTitle
+import io.github.bilimisc.ui.adaptive.SwitchPreference
+import io.github.bilimisc.ui.adaptive.TextButton
+import io.github.bilimisc.ui.adaptive.TextField
+import io.github.bilimisc.ui.adaptive.WindowDialog
+import io.github.bilimisc.ui.adaptive.WindowDropdownPreference
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
-import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Close
-import top.yukonga.miuix.kmp.preference.ArrowPreference
-import top.yukonga.miuix.kmp.preference.SliderPreference
-import top.yukonga.miuix.kmp.preference.SwitchPreference
-import top.yukonga.miuix.kmp.preference.WindowDropdownPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.window.WindowDialog
 import kotlin.math.roundToInt
 
 private val MIN_DURATION_OPTIONS = listOf(

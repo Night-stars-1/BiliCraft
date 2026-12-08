@@ -31,15 +31,15 @@ import kotlin.math.roundToInt
 import io.github.bilimisc.config.CatalogProvider
 import io.github.bilimisc.config.MiscConfigState
 import io.github.bilimisc.config.MiscPrefs
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.SmallTitle
-import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.basic.TextField
-import top.yukonga.miuix.kmp.preference.ArrowPreference
-import top.yukonga.miuix.kmp.preference.SwitchPreference
-import top.yukonga.miuix.kmp.preference.WindowDropdownPreference
-import top.yukonga.miuix.kmp.window.WindowDialog
+import io.github.bilimisc.ui.adaptive.ArrowPreference
+import io.github.bilimisc.ui.adaptive.ButtonDefaults
+import io.github.bilimisc.ui.adaptive.Card
+import io.github.bilimisc.ui.adaptive.SmallTitle
+import io.github.bilimisc.ui.adaptive.SwitchPreference
+import io.github.bilimisc.ui.adaptive.TextButton
+import io.github.bilimisc.ui.adaptive.TextField
+import io.github.bilimisc.ui.adaptive.WindowDialog
+import io.github.bilimisc.ui.adaptive.WindowDropdownPreference
 
 /* ---------- Dedicated Granular Miuix Customization Sub-pages ---------- */
 
@@ -181,7 +181,7 @@ internal fun CustomizeMineSubPage(
 
             item(key = "mine_top_cards") {
                 Spacer(modifier = Modifier.height(8.dp))
-                SmallTitle(text = "顶部卡片")
+                SmallTitle(text = "横幅卡片")
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()

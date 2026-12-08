@@ -77,7 +77,7 @@ import androidx.compose.ui.unit.sp
 import io.github.bilimisc.config.MiscConfigState
 import io.github.bilimisc.config.MiscPrefs
 import kotlinx.coroutines.launch
-import top.yukonga.miuix.kmp.basic.Card
+import io.github.bilimisc.ui.adaptive.Card
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.roundToInt
@@ -1725,37 +1725,6 @@ internal fun MinePagePreviewCard(
                     }
                 }
 
-                // Activity & Quiz banner
-                AnimatedVisibility(
-                    visible = showActivity,
-                    enter = expandVertically() + fadeIn(),
-                    exit = shrinkVertically() + fadeOut(),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(activityBg)
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column {
-                            Text(text = "活动与答题横幅", fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, color = mockTitle)
-                            Text(text = "完成答题转正 / 参与站内限时活动", fontSize = 8.sp, color = mockSub)
-                        }
-                        Text(
-                            text = "去看看",
-                            fontSize = 8.5.sp,
-                            color = Color.White,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(99.dp))
-                                .background(BiliSky)
-                                .padding(horizontal = 7.dp, vertical = 2.dp),
-                        )
-                    }
-                }
-
                 // 创作中心 (standalone UP section in Bilibili 9.x!)
                 AnimatedVisibility(
                     visible = !hideCreator && visibleCreator.isNotEmpty(),
@@ -1811,6 +1780,37 @@ internal fun MinePagePreviewCard(
                         dividerColor = mockDivider,
                         iconTint = BiliSky,
                     )
+                }
+
+                // Activity & Quiz banner (right above "我的服务")
+                AnimatedVisibility(
+                    visible = showActivity,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(activityBg)
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column {
+                            Text(text = "活动与答题横幅", fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, color = mockTitle)
+                            Text(text = "完成答题转正 / 参与站内限时活动", fontSize = 8.sp, color = mockSub)
+                        }
+                        Text(
+                            text = "去看看",
+                            fontSize = 8.5.sp,
+                            color = Color.White,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(99.dp))
+                                .background(BiliSky)
+                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                        )
+                    }
                 }
 
                 // 我的服务

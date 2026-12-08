@@ -106,7 +106,11 @@ object MiscPrefs {
     const val KEY_PURIFY_DYNAMIC_HIDE_TOPIC = "purify_dynamic_hide_topic"
 
     // --- Module UI & Diagnostics ---
+    const val KEY_UI_STYLE = "ui_style"
     const val KEY_THEME_MODE = "ui_theme_mode"
+    const val KEY_THEME_KEY_COLOR = "ui_theme_key_color"
+    const val KEY_THEME_COLOR_SPEC = "ui_theme_color_spec"
+    const val KEY_THEME_PALETTE_STYLE = "ui_theme_palette_style"
     const val KEY_DEX_CACHE_GENERATION = "dex_cache_generation"
     const val KEY_DEBUG_LOG = "debug_log"
 
@@ -162,11 +166,44 @@ object MiscPrefs {
         QualityOption("4:3", "1.3333334"),
     )
 
+    val UI_STYLES = listOf(
+        "Miuix (HyperOS)",
+        "Material 3 (Expressive)",
+    )
+
     val THEME_MODES = listOf(
         "跟随系统",
         "浅色模式",
         "深色模式",
-        "莫奈动态取色",
+        "莫奈 · 跟随系统",
+        "莫奈 · 浅色",
+        "莫奈 · 深色",
+    )
+
+    val THEME_KEY_COLORS = listOf(
+        "系统壁纸动态取色",
+        "哔哩樱花粉",
+        "天依蓝",
+        "翡翠绿",
+        "星云紫",
+        "琥珀橙",
+    )
+
+    val THEME_COLOR_SPECS = listOf(
+        "MD3 2021 (经典)",
+        "MD3 2025 (Expressive)",
+    )
+
+    val THEME_PALETTE_STYLES = listOf(
+        "TonalSpot (默认)",
+        "Neutral (柔和中性)",
+        "Vibrant (鲜明活力)",
+        "Expressive (表现力)",
+        "Rainbow (彩虹)",
+        "FruitSalad (果缤纷)",
+        "Monochrome (单色)",
+        "Fidelity (高保真)",
+        "Content (内容优先)",
     )
 
     val QUICK_LINKS = listOf(
@@ -391,7 +428,11 @@ data class MiscConfigState(
     val purifyDynamicHideUpList: Boolean = false,
     val purifyDynamicHideTopic: Boolean = true,
     // UI & Diagnostics
+    val uiStyle: Int = 0,
     val themeMode: Int = 0,
+    val themeKeyColor: Int = 0,
+    val themeColorSpec: Int = 0,
+    val themePaletteStyle: Int = 0,
     val dexCacheGeneration: Int = 0,
     val debugLog: Boolean = false,
 ) {
@@ -408,16 +449,35 @@ data class MiscConfigState(
     val hiddenSpaceTabSet: Set<String> get() = MiscPrefs.parseCsvSet(hiddenSpaceTabs)
     val filterSearchTypeSet: Set<String> get() = MiscPrefs.parseCsvSet(filterSearchTypes)
 
+    interface Reader {
+        fun getBoolean(key: String, default: Boolean): Boolean
+        fun getInt(key: String, default: Int): Int
+        fun getString(key: String, default: String): String
+    }
+
     companion object {
-        fun from(prefs: SharedPreferences): MiscConfigState = MiscConfigState(
+        fun from(prefs: SharedPreferences): MiscConfigState = from(
+            object : Reader {
+                override fun getBoolean(key: String, default: Boolean): Boolean =
+                    runCatching { prefs.getBoolean(key, default) }.getOrDefault(default)
+
+                override fun getInt(key: String, default: Int): Int =
+                    runCatching { prefs.getInt(key, default) }.getOrDefault(default)
+
+                override fun getString(key: String, default: String): String =
+                    runCatching { prefs.getString(key, default) ?: default }.getOrDefault(default)
+            },
+        )
+
+        fun from(prefs: Reader): MiscConfigState = MiscConfigState(
             playArcConf = prefs.getBoolean(MiscPrefs.KEY_PLAY_ARC_CONF, false),
             replaceStoryVideo = prefs.getBoolean(MiscPrefs.KEY_REPLACE_STORY_VIDEO, false),
             autoGenerateSubtitle = prefs.getBoolean(MiscPrefs.KEY_AUTO_GENERATE_SUBTITLE, false),
             forbidPlayerLongClickAccelerate = prefs.getBoolean(MiscPrefs.KEY_FORBID_PLAYER_LONG_CLICK_ACCELERATE, false),
             defaultSpeedPercent = prefs.getInt(MiscPrefs.KEY_DEFAULT_SPEED, 100).coerceIn(50, 300),
             longPressSpeedPercent = prefs.getInt(MiscPrefs.KEY_LONG_PRESS_SPEED, 300).coerceIn(50, 500),
-            halfScreenQuality = prefs.getString(MiscPrefs.KEY_HALF_SCREEN_QUALITY, "0") ?: "0",
-            fullScreenQuality = prefs.getString(MiscPrefs.KEY_FULL_SCREEN_QUALITY, "0") ?: "0",
+            halfScreenQuality = prefs.getString(MiscPrefs.KEY_HALF_SCREEN_QUALITY, "0"),
+            fullScreenQuality = prefs.getString(MiscPrefs.KEY_FULL_SCREEN_QUALITY, "0"),
             danmakuFilterWeight = prefs.getInt(MiscPrefs.KEY_DANMAKU_FILTER_WEIGHT, 0).coerceIn(0, 10),
             disableVipDmColorful = prefs.getBoolean(MiscPrefs.KEY_DISABLE_VIP_DM_COLORFUL, false),
             autoLike = prefs.getBoolean(MiscPrefs.KEY_AUTO_LIKE, false),
@@ -425,7 +485,7 @@ data class MiscConfigState(
             revertLiveRoomFeed = prefs.getBoolean(MiscPrefs.KEY_REVERT_LIVE_ROOM_FEED, false),
             forbidSwitchLiveRoom = prefs.getBoolean(MiscPrefs.KEY_FORBID_SWITCH_LIVE_ROOM, false),
             disableLiveRoomDoubleClick = prefs.getBoolean(MiscPrefs.KEY_DISABLE_LIVE_ROOM_DOUBLE_CLICK, false),
-            liveQuality = prefs.getString(MiscPrefs.KEY_LIVE_QUALITY, "0") ?: "0",
+            liveQuality = prefs.getString(MiscPrefs.KEY_LIVE_QUALITY, "0"),
             commentCopy = prefs.getBoolean(MiscPrefs.KEY_COMMENT_COPY, false),
             commentCopyEnhance = prefs.getBoolean(MiscPrefs.KEY_COMMENT_COPY_ENHANCE, false),
             copyComment = prefs.getBoolean(MiscPrefs.KEY_COPY_COMMENT, false),
@@ -434,15 +494,14 @@ data class MiscConfigState(
             teenagersModeDialog = prefs.getBoolean(MiscPrefs.KEY_TEENAGERS_MODE_DIALOG, false),
             miniProgram = prefs.getBoolean(MiscPrefs.KEY_MINI_PROGRAM, false),
             purifyShare = prefs.getBoolean(MiscPrefs.KEY_PURIFY_SHARE, false),
-            customLink = prefs.getString(MiscPrefs.KEY_CUSTOM_LINK, "bilibili://user_center/vip")
-                ?: "bilibili://user_center/vip",
+            customLink = prefs.getString(MiscPrefs.KEY_CUSTOM_LINK, "bilibili://user_center/vip"),
             forceBrowser = prefs.getBoolean(MiscPrefs.KEY_FORCE_BROWSER, false),
             customDownloadThread = prefs.getBoolean(MiscPrefs.KEY_CUSTOM_DOWNLOAD_THREAD, false),
             customDownloadThreadCount = prefs.getInt(MiscPrefs.KEY_CUSTOM_DOWNLOAD_THREAD_COUNT, 3).coerceIn(1, 64),
             fixSpace = prefs.getBoolean(MiscPrefs.KEY_FIX_SPACE, true),
             blockUpdate = prefs.getBoolean(MiscPrefs.KEY_BLOCK_UPDATE, false),
             disableAutoRefresh = prefs.getBoolean(MiscPrefs.KEY_DISABLE_AUTO_REFRESH, false),
-            pegasusCoverRatio = prefs.getString(MiscPrefs.KEY_PEGASUS_COVER_RATIO, "0") ?: "0",
+            pegasusCoverRatio = prefs.getString(MiscPrefs.KEY_PEGASUS_COVER_RATIO, "0"),
             fakeNonMultiWindow = prefs.getBoolean(MiscPrefs.KEY_FAKE_NON_MULTIWINDOW, false),
             // Group 5
             purifySplash = prefs.getBoolean(MiscPrefs.KEY_PURIFY_SPLASH, false),
@@ -457,39 +516,43 @@ data class MiscConfigState(
             // Group 6
             purifyHomeFeed = prefs.getBoolean(MiscPrefs.KEY_PURIFY_HOME_FEED, false),
             homeFilter = prefs.getBoolean(MiscPrefs.KEY_HOME_FILTER, false),
-            homeFilterKeywords = prefs.getString(MiscPrefs.KEY_HOME_FILTER_KEYWORDS, "") ?: "",
-            homeFilterUps = prefs.getString(MiscPrefs.KEY_HOME_FILTER_UPS, "") ?: "",
-            homeFilterUids = prefs.getString(MiscPrefs.KEY_HOME_FILTER_UIDS, "") ?: "",
+            homeFilterKeywords = prefs.getString(MiscPrefs.KEY_HOME_FILTER_KEYWORDS, ""),
+            homeFilterUps = prefs.getString(MiscPrefs.KEY_HOME_FILTER_UPS, ""),
+            homeFilterUids = prefs.getString(MiscPrefs.KEY_HOME_FILTER_UIDS, ""),
             homeFilterMinDuration = prefs.getInt(MiscPrefs.KEY_HOME_FILTER_MIN_DURATION, 0).coerceAtLeast(0),
             homeFilterMaxDuration = prefs.getInt(MiscPrefs.KEY_HOME_FILTER_MAX_DURATION, 0).coerceAtLeast(0),
             homeFilterMinPlay = prefs.getInt(MiscPrefs.KEY_HOME_FILTER_MIN_PLAY, 0).coerceAtLeast(0),
             purifyHomeTab = prefs.getBoolean(MiscPrefs.KEY_PURIFY_HOME_TAB, false),
-            hiddenHomeTabs = prefs.getString(MiscPrefs.KEY_HIDDEN_HOME_TABS, "直播,新征程,活动") ?: "",
+            hiddenHomeTabs = prefs.getString(MiscPrefs.KEY_HIDDEN_HOME_TABS, "直播,新征程,活动"),
             customizeBottomBar = prefs.getBoolean(MiscPrefs.KEY_CUSTOMIZE_BOTTOM_BAR, false),
-            hiddenBottomTabs = prefs.getString(MiscPrefs.KEY_HIDDEN_BOTTOM_TABS, "发布,会员购") ?: "",
+            hiddenBottomTabs = prefs.getString(MiscPrefs.KEY_HIDDEN_BOTTOM_TABS, "发布,会员购"),
             customizeMine = prefs.getBoolean(MiscPrefs.KEY_CUSTOMIZE_MINE, false),
-            hiddenMineSections = prefs.getString(MiscPrefs.KEY_HIDDEN_MINE_SECTIONS, "会员横幅,游戏中心,必火推广,能量加油站") ?: "",
+            hiddenMineSections = prefs.getString(MiscPrefs.KEY_HIDDEN_MINE_SECTIONS, "会员横幅,游戏中心,必火推广,能量加油站"),
             mineMenuStyle = prefs.getInt(MiscPrefs.KEY_MINE_MENU_STYLE, 0).coerceIn(0, 4),
             purifyMineRedDot = prefs.getBoolean(MiscPrefs.KEY_PURIFY_MINE_RED_DOT, false),
             purifySpace = prefs.getBoolean(MiscPrefs.KEY_PURIFY_SPACE, false),
-            hiddenSpaceTabs = prefs.getString(MiscPrefs.KEY_HIDDEN_SPACE_TABS, "商品,店铺,充电") ?: "",
+            hiddenSpaceTabs = prefs.getString(MiscPrefs.KEY_HIDDEN_SPACE_TABS, "商品,店铺,充电"),
             // Group 7
             purifySearch = prefs.getBoolean(MiscPrefs.KEY_PURIFY_SEARCH, false),
             filterSearch = prefs.getBoolean(MiscPrefs.KEY_FILTER_SEARCH, false),
-            filterSearchKeywords = prefs.getString(MiscPrefs.KEY_FILTER_SEARCH_KEYWORDS, "") ?: "",
-            filterSearchUps = prefs.getString(MiscPrefs.KEY_FILTER_SEARCH_UPS, "") ?: "",
-            filterSearchTypes = prefs.getString(MiscPrefs.KEY_FILTER_SEARCH_TYPES, "广告,游戏,商品") ?: "",
+            filterSearchKeywords = prefs.getString(MiscPrefs.KEY_FILTER_SEARCH_KEYWORDS, ""),
+            filterSearchUps = prefs.getString(MiscPrefs.KEY_FILTER_SEARCH_UPS, ""),
+            filterSearchTypes = prefs.getString(MiscPrefs.KEY_FILTER_SEARCH_TYPES, "广告,游戏,商品"),
             filterComment = prefs.getBoolean(MiscPrefs.KEY_FILTER_COMMENT, false),
-            filterCommentKeywords = prefs.getString(MiscPrefs.KEY_FILTER_COMMENT_KEYWORDS, "") ?: "",
-            filterCommentUids = prefs.getString(MiscPrefs.KEY_FILTER_COMMENT_UIDS, "") ?: "",
+            filterCommentKeywords = prefs.getString(MiscPrefs.KEY_FILTER_COMMENT_KEYWORDS, ""),
+            filterCommentUids = prefs.getString(MiscPrefs.KEY_FILTER_COMMENT_UIDS, ""),
             filterCommentMinLevel = prefs.getInt(MiscPrefs.KEY_FILTER_COMMENT_MIN_LEVEL, 0).coerceIn(0, 6),
             filterCommentBlockGoods = prefs.getBoolean(MiscPrefs.KEY_FILTER_COMMENT_BLOCK_GOODS, true),
             purifyDynamic = prefs.getBoolean(MiscPrefs.KEY_PURIFY_DYNAMIC, false),
-            purifyDynamicKeywords = prefs.getString(MiscPrefs.KEY_PURIFY_DYNAMIC_KEYWORDS, "") ?: "",
+            purifyDynamicKeywords = prefs.getString(MiscPrefs.KEY_PURIFY_DYNAMIC_KEYWORDS, ""),
             purifyDynamicHideUpList = prefs.getBoolean(MiscPrefs.KEY_PURIFY_DYNAMIC_HIDE_UP_LIST, false),
             purifyDynamicHideTopic = prefs.getBoolean(MiscPrefs.KEY_PURIFY_DYNAMIC_HIDE_TOPIC, true),
             // UI & Diagnostics
-            themeMode = prefs.getInt(MiscPrefs.KEY_THEME_MODE, 0).coerceIn(0, 3),
+            uiStyle = prefs.getInt(MiscPrefs.KEY_UI_STYLE, 0).coerceIn(0, 1),
+            themeMode = prefs.getInt(MiscPrefs.KEY_THEME_MODE, 0).coerceIn(0, 5),
+            themeKeyColor = prefs.getInt(MiscPrefs.KEY_THEME_KEY_COLOR, 0).coerceIn(0, 5),
+            themeColorSpec = prefs.getInt(MiscPrefs.KEY_THEME_COLOR_SPEC, 0).coerceIn(0, 1),
+            themePaletteStyle = prefs.getInt(MiscPrefs.KEY_THEME_PALETTE_STYLE, 0).coerceIn(0, 8),
             dexCacheGeneration = prefs.getInt(MiscPrefs.KEY_DEX_CACHE_GENERATION, 0),
             debugLog = prefs.getBoolean(MiscPrefs.KEY_DEBUG_LOG, false),
         )

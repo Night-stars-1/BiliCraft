@@ -3,6 +3,24 @@ import java.util.Properties
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.compose.compiler)
+    alias(libs.plugins.zygoteloader)
+}
+
+zygisk {
+    packages(
+        "tv.danmaku.bili",
+        "tv.danmaku.bilibilihd",
+        "com.bilibili.app.in",
+        "com.bilibili.app.blue",
+    )
+    id = "bilicraft"
+    name = "哔哩工坊 (BiliCraft)"
+    author = "Night-stars-1"
+    description = "哔哩哔哩净化与增强模块，支持 LSPosed 与 Zygisk 双模式"
+    entrypoint = "io.github.bilimisc.xposed.ZygiskEntry"
+    archiveName = "BiliCraft-zygisk"
+    includeModuleApk = true
+    moduleFiles("customize.d", "src/magisk/customize.d")
 }
 
 android {
@@ -14,8 +32,8 @@ android {
         applicationId = "io.github.bilimisc"
         minSdk = 26
         targetSdk = 37
-        versionCode = 110
-        versionName = "1.1.0"
+        versionCode = 120
+        versionName = "1.2.0"
     }
 
     val keystorePropsFile = rootProject.file("keystore.properties")
@@ -74,6 +92,10 @@ android {
         buildConfig = true
     }
 
+    androidResources {
+        additionalParameters += listOf("--allow-reserved-package-id", "--package-id", "0x15")
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21
@@ -98,6 +120,9 @@ android {
 }
 
 dependencies {
+    implementation(libs.hookbridge)
+    implementation(libs.hookbridge.activity)
+    implementation(libs.r8.annotations)
     compileOnly(libs.libxposed.api)
     implementation(libs.libxposed.service)
     implementation(libs.dexkit)
@@ -105,6 +130,7 @@ dependencies {
     implementation(libs.miuix.ui)
     implementation(libs.miuix.preference)
     implementation(libs.miuix.icons)
+    implementation(libs.androidx.compose.material3)
 
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.core.ktx)
@@ -121,7 +147,7 @@ val verifyHookHealthCoverage = tasks.register("verifyHookHealthCoverage") {
     description = "Verify every UI featureKey and Xposed HookEnv.hook ID is covered by health checks"
 
     val javaRoot = layout.projectDirectory.dir("src/main/java/io/github/bilimisc").asFile
-    val moduleFile = javaRoot.resolve("xposed/BiliMiscModule.kt")
+    val moduleFile = javaRoot.resolve("xposed/BiliHooks.kt")
     val subPagesFile = javaRoot.resolve("ui/SubPages.kt")
     val xposedDir = javaRoot.resolve("xposed")
 

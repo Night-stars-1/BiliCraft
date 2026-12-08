@@ -1,12 +1,16 @@
 package io.github.bilimisc.xposed.core
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import io.github.bilimisc.ui.MainActivity
+import io.github.bilimisc.xposed.BiliHooks
 import io.github.bilimisc.xposed.dex.DexFinder
 import io.github.bilimisc.xposed.util.HookEnv
 import io.github.bilimisc.xposed.util.callMethodOrNull
 import io.github.bilimisc.xposed.util.findClassOrNull
+import io.github.nightstars1.hookbridge.activity.ModuleActivities
 
 /**
  * Intercepts Bilibili BLRoute URIs (adapted for Bilibili 8.91.1+ where RouteRequest$Builder
@@ -27,6 +31,8 @@ object BLRouteInterceptor {
     private val playerPreloadRegex = Regex("&?player_preload=[^&]*")
 
     fun install() {
+        installModuleSettingsRouteHook()
+
         val targetClasses = listOfNotNull(
             DexFinder.loadClass(DexFinder.symbols.blRouteRequestClass),
             DexFinder.loadClass(DexFinder.symbols.blRouteBuilderClass),
@@ -58,7 +64,6 @@ object BLRouteInterceptor {
                 }
         }
         HookEnv.logI("BLRouteInterceptor installed ($hookedCount constructors)")
-        installModuleSettingsRouteHook()
     }
 
     private fun installModuleSettingsRouteHook() {
@@ -108,16 +113,34 @@ object BLRouteInterceptor {
     }
 
     private fun launchModuleSettings(context: Context?) {
-        val ctx = context ?: return
-        runCatching {
-            val intent = Intent().apply {
-                setClassName(MODULE_PACKAGE, MODULE_MAIN_ACTIVITY)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val ctx = context ?: HookEnv.getTopActivity() ?: HookEnv.hostContext ?: return
+        // Primary: launch BiliCraft settings directly inside the host Bilibili process via hookbridge-activity.
+        val hostLaunched = runCatching {
+            BiliHooks.ensureModuleActivitiesRegistered(ctx)
+            ModuleActivities.installInstrumentation()
+            val intent = Intent(ctx, MainActivity::class.java).apply {
+                if (ctx !is Activity) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
             }
             ctx.startActivity(intent)
-            HookEnv.logI("Launched BiliMisc settings from Bilibili Mine page")
+            HookEnv.logI("Launched BiliCraft settings in-host via hookbridge-activity")
+            true
         }.onFailure {
-            HookEnv.logE("Failed to launch BiliMisc settings", it)
+            HookEnv.logW("In-host ModuleActivity launch failed, falling back to standalone app", it)
+        }.getOrDefault(false)
+
+        if (!hostLaunched) {
+            runCatching {
+                val intent = Intent().apply {
+                    setClassName(MODULE_PACKAGE, MODULE_MAIN_ACTIVITY)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                ctx.startActivity(intent)
+                HookEnv.logI("Launched standalone BiliCraft settings fallback")
+            }.onFailure {
+                HookEnv.logE("Failed to launch BiliCraft settings", it)
+            }
         }
     }
 

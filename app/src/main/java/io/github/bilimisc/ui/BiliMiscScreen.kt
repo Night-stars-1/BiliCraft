@@ -31,7 +31,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,12 +44,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
-import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -62,18 +57,25 @@ import io.github.bilimisc.BuildConfig
 import io.github.bilimisc.config.CatalogProvider
 import io.github.bilimisc.config.MiscConfigState
 import io.github.bilimisc.config.MiscPrefs
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.CardDefaults
+import io.github.bilimisc.ui.adaptive.AdaptiveScaffold
+import io.github.bilimisc.ui.adaptive.AdaptiveTheme
+import io.github.bilimisc.ui.adaptive.ArrowPreference
+import io.github.bilimisc.ui.adaptive.ButtonDefaults
+import io.github.bilimisc.ui.adaptive.Card
+import io.github.bilimisc.ui.adaptive.CardDefaults
+import io.github.bilimisc.ui.adaptive.LocalUiStyle
+import io.github.bilimisc.ui.adaptive.TextButton
+import io.github.bilimisc.ui.adaptive.TextField
+import io.github.bilimisc.ui.adaptive.UiStyle
+import io.github.bilimisc.ui.adaptive.WindowDialog
+import io.github.bilimisc.ui.adaptive.appBackgroundColor
+import io.github.bilimisc.ui.adaptive.appOnSurfaceColor
+import io.github.bilimisc.ui.adaptive.appOnSurfaceVariantColor
+import io.github.bilimisc.ui.adaptive.appPrimaryColor
+import io.github.bilimisc.ui.adaptive.appSurfaceContainerColor
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
-import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
-import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.basic.TextField
-import top.yukonga.miuix.kmp.basic.TopAppBar
-import top.yukonga.miuix.kmp.basic.rememberTopAppBarState
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.basic.ArrowRight
 import top.yukonga.miuix.kmp.icon.extended.Blocklist
@@ -88,13 +90,7 @@ import top.yukonga.miuix.kmp.icon.extended.ScreenMirroring
 import top.yukonga.miuix.kmp.icon.extended.Search
 import top.yukonga.miuix.kmp.icon.extended.Theme
 import top.yukonga.miuix.kmp.icon.extended.Tune
-import top.yukonga.miuix.kmp.preference.ArrowPreference
-import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.theme.ThemeController
-import top.yukonga.miuix.kmp.window.WindowDialog
-
-private val BiliPinkSeed = Color(0xFFFB7299)
 
 internal enum class AppRoute {
     HOME,
@@ -141,38 +137,12 @@ fun BiliMiscApp(store: MiscPrefsStore) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(service, frameworkStatus) {
-        store.refreshFromService(service)
+    LaunchedEffect(service, store.inHostMode) {
+        store.refreshFromService(if (store.inHostMode) null else service)
         featureHealth = CatalogProvider.loadFeatureHealth(context)
     }
 
-    val colorMode = when (state.themeMode) {
-        1 -> ColorSchemeMode.Light
-        2 -> ColorSchemeMode.Dark
-        3 -> ColorSchemeMode.MonetSystem
-        else -> ColorSchemeMode.System
-    }
-    val controller = remember(colorMode) {
-        ThemeController(
-            colorSchemeMode = colorMode,
-            keyColor = BiliPinkSeed,
-        )
-    }
-
-    MiuixTheme(controller = controller) {
-        val bgColor = MiuixTheme.colorScheme.background
-        val isDark = bgColor.luminance() < 0.5f
-        val view = LocalView.current
-        SideEffect {
-            val window = (view.context as? Activity)?.window
-            if (window != null) {
-                window.decorView.setBackgroundColor(bgColor.toArgb())
-                WindowCompat.getInsetsController(window, view).apply {
-                    isAppearanceLightStatusBars = !isDark
-                    isAppearanceLightNavigationBars = !isDark
-                }
-            }
-        }
+    AdaptiveTheme(state = state) {
         CompositionLocalProvider(LocalFeatureHealth provides featureHealth) {
             BiliMiscNavigationHost(
                 store = store,
@@ -280,7 +250,7 @@ private fun BiliMiscNavigationHost(
         targetState = currentRoute,
         modifier = Modifier
             .fillMaxSize()
-            .background(MiuixTheme.colorScheme.background),
+            .background(appBackgroundColor()),
         transitionSpec = {
             val targetDepth = routeDepthOf(targetState)
             val initialDepth = routeDepthOf(initialState)
@@ -321,6 +291,7 @@ private fun BiliMiscNavigationHost(
                 status = status,
                 onNavigate = navigateTo,
                 onOpenCustomLink = openCustomLink,
+                onLaunchBilibili = { store.launchBilibiliApp(showToast) },
             )
             AppRoute.PURIFY_AD -> PurifyAdSubPage(
                 store = store,
@@ -521,8 +492,11 @@ private fun BiliMiscNavigationHost(
     ) {
         val biliRoamingUrl = "https://github.com/yujincheng08/BiliRoaming"
         Column(modifier = Modifier.fillMaxWidth()) {
-            AboutInfoRow(label = "接口", value = "libxposed API 102")
-            AboutInfoRow(label = "界面", value = "Miuix 0.9.4")
+            AboutInfoRow(label = "接口", value = "HookBridge (LSPosed / Zygisk)")
+            AboutInfoRow(
+                label = "界面",
+                value = if (LocalUiStyle.current == UiStyle.MATERIAL) "Material 3 (Expressive)" else "Miuix 0.9.4",
+            )
             AboutInfoRow(label = "解析", value = "DexKit 2.3.1")
             Spacer(modifier = Modifier.height(8.dp))
             Column(
@@ -600,9 +574,8 @@ private fun HomePage(
     status: FrameworkStatus,
     onNavigate: (AppRoute) -> Unit,
     onOpenCustomLink: () -> Unit,
+    onLaunchBilibili: () -> Unit,
 ) {
-    val scrollBehavior = MiuixScrollBehavior(rememberTopAppBarState())
-
     val purifyAdCount = countEnabled(
         state.purifySplash,
         state.skipRewardAd,
@@ -670,30 +643,25 @@ private fun HomePage(
     val totalActive = purifyAdCount + homeLayoutCount + searchDynCommentCount +
         playbackCount + qualityCount + liveCount + shareSystemCount
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = "哔哩工坊",
-                scrollBehavior = scrollBehavior,
-                actions = {
-                    IconButton(
-                        onClick = { onNavigate(AppRoute.SEARCH) },
-                        modifier = Modifier.padding(end = 12.dp),
-                    ) {
-                        Icon(
-                            imageVector = MiuixIcons.Regular.Search,
-                            contentDescription = "搜索",
-                            tint = MiuixTheme.colorScheme.onSurface,
-                        )
-                    }
-                },
-            )
+    AdaptiveScaffold(
+        title = "哔哩工坊",
+        actions = {
+            IconButton(
+                onClick = { onNavigate(AppRoute.SEARCH) },
+                modifier = Modifier.padding(end = 12.dp),
+            ) {
+                Icon(
+                    imageVector = MiuixIcons.Regular.Search,
+                    contentDescription = "搜索",
+                    tint = appOnSurfaceColor(),
+                )
+            }
         },
-    ) { innerPadding ->
+    ) { innerPadding, nestedMod ->
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .nestedScroll(scrollBehavior.nestedScrollConnection),
+                .then(nestedMod),
             contentPadding = PaddingValues(
                 top = innerPadding.calculateTopPadding() + 8.dp,
                 bottom = innerPadding.calculateBottomPadding() + 28.dp,
@@ -707,6 +675,45 @@ private fun HomePage(
                     totalActiveCount = totalActive,
                     onClick = { onNavigate(AppRoute.MODULE_STATUS) },
                 )
+            }
+
+            if (!status.inHostMode) {
+                item(key = "host_settings_hint") {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp),
+                        insideMargin = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = "在哔哩哔哩内管理配置",
+                                    style = MiuixTheme.textStyles.body1,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MiuixTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = "进入「我的 → 哔哩工坊设置」修改即可实时生效，同时兼容 LSPosed 与 Zygisk",
+                                    style = MiuixTheme.textStyles.footnote1,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                )
+                            }
+                            TextButton(
+                                text = "打开B站",
+                                onClick = onLaunchBilibili,
+                                colors = ButtonDefaults.textButtonColorsPrimary(),
+                            )
+                        }
+                    }
+                }
             }
 
             // 2. Single-line HyperOS Category Menu
@@ -823,44 +830,56 @@ private fun SleekModuleStatusCard(
     totalActiveCount: Int,
     onClick: () -> Unit,
 ) {
-    val isDark = MiuixTheme.colorScheme.background.luminance() < 0.5f
+    val isDark = appBackgroundColor().luminance() < 0.5f
     val hasBiliInScope = status.scope.any { it in MiscPrefs.TARGET_PACKAGES }
     val health = LocalFeatureHealth.current
-    val readySubtitle = if (health.totalChecked > 0) {
-        "${status.frameworkName} ${status.frameworkVersion} · 适配 ${"%.1f".format(health.fullCoveragePercent)}%"
-    } else {
-        "${status.frameworkName} ${status.frameworkVersion} · API ${status.apiVersion}"
+    val primaryColor = appPrimaryColor()
+    val surfaceContainerColor = appSurfaceContainerColor()
+    val fwTitle = buildString {
+        append(status.frameworkName)
+        if (status.frameworkVersion.isNotEmpty()) {
+            append(' ')
+            append(status.frameworkVersion)
+        }
+    }.trim()
+    val readySubtitle = when {
+        health.totalChecked > 0 ->
+            "$fwTitle · 适配 ${"%.1f".format(health.fullCoveragePercent)}%"
+        status.apiVersion > 0 ->
+            "$fwTitle · API ${status.apiVersion}"
+        else ->
+            "$fwTitle · 宿主内管理"
     }
 
     val style = when {
-        status.active && hasBiliInScope -> StatusStyle(
+        status.active && (status.inHostMode || hasBiliInScope) -> StatusStyle(
             iconTop = Color(0xFF34D399),
             iconBottom = Color(0xFF059669),
             cardBg = if (isDark) Color(0xFF142720) else Color(0xFFEAF8F1),
             chipBg = if (isDark) Color(0xFF1B3B2E) else Color(0xFFD1F2E3),
             chipTextColor = if (isDark) Color(0xFF6EE7B7) else Color(0xFF047857),
-            title = "模块已就绪",
+            title = if (status.inHostMode) "宿主模式已就绪" else "模块已就绪",
             subtitle = readySubtitle,
             chip = if (totalActiveCount > 0) "已开 $totalActiveCount 项" else null,
         )
         status.active -> StatusStyle(
             iconTop = Color(0xFF56A0FF),
             iconBottom = Color(0xFF2873F5),
-            cardBg = MiuixTheme.colorScheme.primary.copy(alpha = if (isDark) 0.16f else 0.09f),
-            chipBg = MiuixTheme.colorScheme.primary.copy(alpha = if (isDark) 0.24f else 0.14f),
-            chipTextColor = MiuixTheme.colorScheme.primary,
+            cardBg = primaryColor.copy(alpha = if (isDark) 0.16f else 0.09f),
+            chipBg = primaryColor.copy(alpha = if (isDark) 0.24f else 0.14f),
+            chipTextColor = primaryColor,
             title = "模块已激活",
-            subtitle = "${status.frameworkName} ${status.frameworkVersion} · API ${status.apiVersion}",
+            subtitle = "$fwTitle · API ${status.apiVersion}",
             chip = "未设作用域",
         )
         else -> StatusStyle(
             iconTop = Color(0xFFFBBF24),
             iconBottom = Color(0xFFD97706),
-            cardBg = MiuixTheme.colorScheme.surfaceContainer,
+            cardBg = surfaceContainerColor,
             chipBg = if (isDark) Color(0xFF3D2A0C) else Color(0xFFFEF3C7),
             chipTextColor = if (isDark) Color(0xFFFCD34D) else Color(0xFFB45309),
-            title = "模块未激活",
-            subtitle = "在 LSPosed 中启用并勾选哔哩哔哩",
+            title = "独立界面模式",
+            subtitle = "LSPosed / Zygisk 激活后请在B站「我的」进入设置",
             chip = null,
         )
     }
@@ -897,7 +916,7 @@ private fun SleekModuleStatusCard(
                     text = style.title,
                     style = MiuixTheme.textStyles.headline2,
                     fontWeight = FontWeight.SemiBold,
-                    color = MiuixTheme.colorScheme.onSurface,
+                    color = appOnSurfaceColor(),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -905,7 +924,7 @@ private fun SleekModuleStatusCard(
                 Text(
                     text = style.subtitle,
                     style = MiuixTheme.textStyles.footnote1,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    color = appOnSurfaceVariantColor(),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )

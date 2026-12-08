@@ -1,6 +1,11 @@
 package io.github.bilimisc.xposed.hooks.purify
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.net.Uri
 import android.os.Bundle
+import io.github.bilimisc.BuildConfig
+import io.github.bilimisc.R
 import io.github.bilimisc.config.CatalogProvider
 import io.github.bilimisc.config.MiscConfigState
 import io.github.bilimisc.config.MiscPrefs
@@ -12,8 +17,11 @@ import io.github.bilimisc.xposed.util.HookEnv
 import io.github.bilimisc.xposed.util.findClassOrNull
 import io.github.bilimisc.xposed.util.getFieldOrNull
 import io.github.bilimisc.xposed.util.setFieldOrNull
+import io.github.nightstars1.hookbridge.activity.ModuleActivities
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
 import java.lang.reflect.Modifier
 import java.util.concurrent.ConcurrentHashMap
 
@@ -32,22 +40,64 @@ object HomeAndLayoutHooks {
     private val feedIndexPathRegex = Regex("""/x/v2/feed/index/?$""")
     private const val MODULE_SETTINGS_ITEM_ID = 11451499L
     private const val MODULE_SETTINGS_TITLE = "哔哩工坊设置"
-    private const val MODULE_SETTINGS_ICON = "https://i0.hdslb.com/bfs/archive/d3aad2d07538d2d43805f1fa14a412d7a45cc861.png"
+    private const val MODULE_SETTINGS_ICON_FALLBACK =
+        "https://i0.hdslb.com/bfs/archive/d3aad2d07538d2d43805f1fa14a412d7a45cc861.png"
     private val lastCatalogSent = ConcurrentHashMap<String, String>()
+
+    @Volatile
+    private var cachedModuleIconUri: String? = null
+
+    /**
+     * Renders BiliCraft's monochrome outline app icon (`R.drawable.ic_launcher_monochrome` under
+     * custom package-id `0x15`) tinted in Bilibili's sakura-pink on a transparent 192x192 PNG
+     * so it blends natively with Bilibili's Mine page "更多服务" icons.
+     */
+    private fun resolveModuleSettingsIconUri(): String {
+        cachedModuleIconUri?.let { return it }
+        val ctx = HookEnv.hostContext ?: return MODULE_SETTINGS_ICON_FALLBACK
+        val uri = runCatching {
+            val dir = File(ctx.filesDir, "bilimisc").apply { mkdirs() }
+            val iconFile = File(dir, "ic_bilicraft_mono2_v${BuildConfig.VERSION_CODE}.png")
+            if (!iconFile.isFile || iconFile.length() == 0L) {
+                ModuleActivities.ensureResources(ctx.resources)
+                val drawable = ctx.resources.getDrawable(R.drawable.ic_launcher_monochrome, null).mutate()
+                drawable.setTint(0xFFFF6699.toInt())
+                val size = 192
+                val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(bmp)
+                // Monochrome glyph spans x=[27.9..80.1], y=[30..75.6] in 108dp viewport; scale to match sibling Mine icons
+                val bleed = (size * 0.52f).toInt()
+                val offsetY = (size * 0.02f).toInt()
+                drawable.setBounds(-bleed, -bleed + offsetY, size + bleed, size + bleed + offsetY)
+                drawable.draw(canvas)
+
+                val tmp = File(dir, "${iconFile.name}.tmp")
+                FileOutputStream(tmp).use { out ->
+                    bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+                }
+                bmp.recycle()
+                if (!tmp.renameTo(iconFile)) {
+                    tmp.copyTo(iconFile, overwrite = true)
+                    tmp.delete()
+                }
+            }
+            Uri.fromFile(iconFile).toString()
+        }.onFailure {
+            HookEnv.logW("Failed to render BiliCraft app icon for Mine menu", it)
+        }.getOrNull()
+        if (!uri.isNullOrEmpty()) {
+            cachedModuleIconUri = uri
+            return uri
+        }
+        return MODULE_SETTINGS_ICON_FALLBACK
+    }
 
     private fun reportCatalog(key: String, json: String) {
         if (json.isEmpty() || lastCatalogSent[key] == json) return
         lastCatalogSent[key] = json
         val ctx = HookEnv.hostContext ?: return
         HookEnv.runAsync {
-            runCatching {
-                ctx.contentResolver.call(
-                    CatalogProvider.URI,
-                    CatalogProvider.METHOD_UPDATE,
-                    key,
-                    Bundle().apply { putString(CatalogProvider.EXTRA_JSON, json) },
-                )
-            }
+            CatalogProvider.updateFromHost(ctx, key, json)
         }
     }
 
@@ -706,7 +756,7 @@ object HomeAndLayoutHooks {
             put("id", MODULE_SETTINGS_ITEM_ID)
             put("title", MODULE_SETTINGS_TITLE)
             put("uri", BLRouteInterceptor.MODULE_SETTINGS_URI)
-            put("icon", MODULE_SETTINGS_ICON)
+            put("icon", resolveModuleSettingsIconUri())
             put("need_login", 0)
             put("red_dot", 0)
             put("global_red_dot", 0)
@@ -769,7 +819,7 @@ object HomeAndLayoutHooks {
                 setFieldOrNull("id", MODULE_SETTINGS_ITEM_ID)
                 setFieldOrNull("title", MODULE_SETTINGS_TITLE)
                 setFieldOrNull("uri", BLRouteInterceptor.MODULE_SETTINGS_URI)
-                setFieldOrNull("icon", MODULE_SETTINGS_ICON)
+                setFieldOrNull("icon", resolveModuleSettingsIconUri())
                 setFieldOrNull("needLogin", 0)
                 setFieldOrNull("redDot", 0)
                 setFieldOrNull("globalRedDot", 0)

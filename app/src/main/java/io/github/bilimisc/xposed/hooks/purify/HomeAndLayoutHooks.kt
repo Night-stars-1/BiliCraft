@@ -288,13 +288,109 @@ object HomeAndLayoutHooks {
     }
 
     private fun installTabAndBottomBarHook() {
+        val sym = DexFinder.symbols
+
+        // 1. Hook MainResourceManager static converters (bottom / top / top-right menu).
+        //    These run for BOTH network (/x/resource/show/tab/v2) AND local disk cache (home_tab_v2.data),
+        //    so filtering here works immediately on every launch without corrupting home_tab_v2.data
+        //    (allowing both hiding AND un-hiding tabs immediately on restart).
+        DexFinder.loadMethod(sym.mainTabBottomConvertMethod)?.let { method ->
+            HookEnv.hook(method, id = "main_tab_bottom_builder") { chain ->
+                val raw = chain.args.getOrNull(1) as? List<*>
+                if (!raw.isNullOrEmpty()) {
+                    reportTabModelCatalog(CatalogProvider.KEY_BOTTOM_TABS, raw)
+                    val cfg = HookEnv.config
+                    if (cfg.customizeBottomBar || cfg.purifyGameCenter || cfg.purifyMineRedDot) {
+                        val filtered = filterTabModelObjects(
+                            raw = raw,
+                            hidden = cfg.hiddenBottomTabSet,
+                            enableCustom = cfg.customizeBottomBar,
+                            purifyGame = cfg.purifyGameCenter,
+                            protectRecommend = false,
+                            isBottom = true,
+                            stripRedDots = cfg.purifyMineRedDot,
+                        )
+                        if (filtered !== raw) {
+                            return@hook chain.proceed(arrayOf(chain.args[0], filtered))
+                        }
+                    }
+                }
+                chain.proceed()
+            }
+            HookEnv.logI("HomeAndLayoutHooks: hooked MainResourceManager bottom converter (${method.name})")
+        }
+
+        DexFinder.loadMethod(sym.mainTabTopConvertMethod)?.let { method ->
+            HookEnv.hook(method, id = "main_tab_top_builder") { chain ->
+                val raw = chain.args.getOrNull(1) as? List<*>
+                if (!raw.isNullOrEmpty()) {
+                    reportTabModelCatalog(CatalogProvider.KEY_HOME_TABS, raw)
+                    val cfg = HookEnv.config
+                    if (cfg.purifyHomeTab || cfg.purifyGameCenter || cfg.purifyMineRedDot) {
+                        val filtered = filterTabModelObjects(
+                            raw = raw,
+                            hidden = cfg.hiddenHomeTabSet,
+                            enableCustom = cfg.purifyHomeTab,
+                            purifyGame = cfg.purifyGameCenter,
+                            protectRecommend = true,
+                            isBottom = false,
+                            stripRedDots = cfg.purifyMineRedDot,
+                        )
+                        if (filtered !== raw) {
+                            return@hook chain.proceed(arrayOf(chain.args[0], filtered))
+                        }
+                    }
+                }
+                chain.proceed()
+            }
+            HookEnv.logI("HomeAndLayoutHooks: hooked MainResourceManager top converter (${method.name})")
+        }
+
+        DexFinder.loadMethod(sym.mainTabMenuConvertMethod)?.let { method ->
+            HookEnv.hook(method, id = "main_tab_menu_builder") { chain ->
+                val raw = chain.args.getOrNull(1) as? List<*>
+                if (!raw.isNullOrEmpty()) {
+                    reportTabModelCatalog(CatalogProvider.KEY_HOME_TOP_RIGHT, raw)
+                    val cfg = HookEnv.config
+                    if (cfg.purifyHomeTab || cfg.purifyGameCenter || cfg.purifyMineRedDot) {
+                        val filtered = filterTabModelObjects(
+                            raw = raw,
+                            hidden = cfg.hiddenHomeTabSet,
+                            enableCustom = cfg.purifyHomeTab,
+                            purifyGame = cfg.purifyGameCenter,
+                            protectRecommend = false,
+                            isBottom = false,
+                            stripRedDots = cfg.purifyMineRedDot,
+                        )
+                        if (filtered !== raw) {
+                            return@hook chain.proceed(arrayOf(chain.args[0], filtered))
+                        }
+                    }
+                }
+                chain.proceed()
+            }
+            HookEnv.logI("HomeAndLayoutHooks: hooked MainResourceManager menu converter (${method.name})")
+        }
+
+        // 2. Hook fallback hardcoded default bottom tabs (used when home_tab_v2.data is absent/cleared).
+        DexFinder.loadMethod(sym.defaultBottomTabsMethod)?.let { method ->
+            HookEnv.hook(method, id = "default_bottom_tabs") { chain ->
+                val raw = chain.proceed() as? List<*> ?: return@hook null
+                val cfg = HookEnv.config
+                if (raw.isEmpty() || (!cfg.customizeBottomBar && !cfg.purifyGameCenter)) {
+                    return@hook raw
+                }
+                filterConvertedBottomItems(raw, cfg.hiddenBottomTabSet, cfg.customizeBottomBar, cfg.purifyGameCenter)
+            }
+            HookEnv.logI("HomeAndLayoutHooks: hooked fallback default bottom tabs (${method.declaringClass.simpleName}#${method.name})")
+        }
+
+        // 3. OkHttp fallback / catalog capture on /x/resource/show/tab.
+        //    When native MainResourceManager converters are hooked, preserve the full server tab list
+        //    in home_tab_v2.data so toggling tabs back ON works immediately on the next restart.
         OkHttpInterceptor.register(object : OkHttpHook {
             override fun shouldHookResponse(url: String, statusCode: Int): Boolean {
                 if (statusCode !in 200..299) return false
-                val cfg = HookEnv.config
-                if (!cfg.purifyHomeTab && !cfg.customizeBottomBar && !cfg.purifyGameCenter && !cfg.purifyMineRedDot) {
-                    return false
-                }
                 return url.contains("/x/resource/show/tab")
             }
 
@@ -310,42 +406,71 @@ object HomeAndLayoutHooks {
                     if (jo.optInt("code", -1) != 0) return responseBody
                     val data = jo.optJSONObject("data") ?: return responseBody
 
-                    // 1. Purify top home tabs (data.tab & data.top)
+                    // Report unfiltered real server catalogs to settings UI
+                    reportJsonTabCatalog(CatalogProvider.KEY_HOME_TABS, data.optJSONArray("tab"))
+                    reportJsonTabCatalog(CatalogProvider.KEY_HOME_TOP_RIGHT, data.optJSONArray("top"))
+                    reportJsonTabCatalog(CatalogProvider.KEY_BOTTOM_TABS, data.optJSONArray("bottom"))
+
+                    val hasNativeBottom = HookEnv.hasHook("main_tab_bottom_builder")
+                    val hasNativeTop = HookEnv.hasHook("main_tab_top_builder")
+                    val hasNativeMenu = HookEnv.hasHook("main_tab_menu_builder")
+
+                    var modified = false
+
+                    // 1. Purify top home tabs (only destructively filter JSON if native converter isn't hooked)
                     if (cfg.purifyHomeTab || cfg.purifyGameCenter) {
                         val hiddenTabs = cfg.hiddenHomeTabSet
-                        data.optJSONArray("tab")?.let { arr ->
-                            data.put("tab", filterTabArray(arr, hiddenTabs, cfg.purifyHomeTab, cfg.purifyGameCenter, protectRecommend = true))
+                        if (!hasNativeTop) {
+                            data.optJSONArray("tab")?.let { arr ->
+                                data.put("tab", filterTabArray(arr, hiddenTabs, cfg.purifyHomeTab, cfg.purifyGameCenter, protectRecommend = true))
+                                modified = true
+                            }
                         }
-                        data.optJSONArray("top")?.let { arr ->
-                            data.put("top", filterTabArray(arr, hiddenTabs, cfg.purifyHomeTab, cfg.purifyGameCenter, protectRecommend = false))
+                        if (!hasNativeMenu) {
+                            data.optJSONArray("top")?.let { arr ->
+                                data.put("top", filterTabArray(arr, hiddenTabs, cfg.purifyHomeTab, cfg.purifyGameCenter, protectRecommend = false))
+                                modified = true
+                            }
                         }
                         data.optJSONArray("top_more")?.let { arr ->
-                            data.put("top_more", filterTabArray(arr, hiddenTabs, cfg.purifyHomeTab, cfg.purifyGameCenter, protectRecommend = false))
+                            val filtered = filterTabArray(arr, hiddenTabs, cfg.purifyHomeTab, cfg.purifyGameCenter, protectRecommend = false)
+                            if (filtered.length() != arr.length()) {
+                                data.put("top_more", filtered)
+                                modified = true
+                            }
                         }
                     }
 
-                    // 2. Customize bottom bar (data.bottom)
-                    if (cfg.customizeBottomBar || cfg.purifyGameCenter) {
+                    // 2. Customize bottom bar (only destructively filter JSON if native converter isn't hooked)
+                    if (!hasNativeBottom && (cfg.customizeBottomBar || cfg.purifyGameCenter)) {
                         val hiddenBottom = cfg.hiddenBottomTabSet
                         data.optJSONArray("bottom")?.let { arr ->
                             data.put("bottom", filterBottomArray(arr, hiddenBottom, cfg.customizeBottomBar, cfg.purifyGameCenter))
+                            modified = true
                         }
                     }
 
                     // 3. Strip red dots on tabs/bottom bar
                     if (cfg.purifyMineRedDot) {
                         stripRedDots(data)
+                        modified = true
                     }
 
-                    HookEnv.logD("Customized /x/resource/show/tab")
-                    jo.toString()
+                    if (modified) {
+                        HookEnv.logD("Customized /x/resource/show/tab (nativeBottom=$hasNativeBottom)")
+                        jo.toString()
+                    } else {
+                        responseBody
+                    }
                 }.getOrDefault(responseBody)
             }
         })
 
-        // Also hook Bilibili 9.x CachedResourceResolver so cached local tabs are filtered immediately
+        // 4. Hook CachedResourceResolver & Companion disk reader (fallback when native converters are absent,
+        //    and also filters top_more / red dots on cached TabResponse).
         val resolverCls = "tv.danmaku.bili.ui.main2.resource.CachedResourceResolver".findClassOrNull()
         val tabRespName = "tv.danmaku.bili.ui.main2.resource.MainResourceManager\$TabResponse"
+        val resolverCompanionCls = "tv.danmaku.bili.ui.main2.resource.CachedResourceResolver\$Companion".findClassOrNull()
         resolverCls?.declaredMethods
             ?.filter { it.returnType.name == tabRespName }
             ?.forEachIndexed { idx, method ->
@@ -353,15 +478,45 @@ object HomeAndLayoutHooks {
                     val resp = chain.proceed() ?: return@hook null
                     val cfg = HookEnv.config
                     if (cfg.purifyHomeTab || cfg.customizeBottomBar || cfg.purifyGameCenter || cfg.purifyMineRedDot) {
-                        filterTabResponseObject(resp, cfg)
+                        filterTabResponseObject(
+                            resp = resp,
+                            cfg = cfg,
+                            filterBottom = !HookEnv.hasHook("main_tab_bottom_builder"),
+                            filterTop = !HookEnv.hasHook("main_tab_top_builder"),
+                            filterMenu = !HookEnv.hasHook("main_tab_menu_builder"),
+                        )
                     }
                     resp
                 }
                 HookEnv.logI("HomeAndLayoutHooks: hooked CachedResourceResolver#${method.name}")
             }
+        resolverCompanionCls?.declaredMethods
+            ?.filter { it.returnType.name == tabRespName }
+            ?.forEachIndexed { idx, method ->
+                HookEnv.hook(method, id = "cached_tab_disk_$idx") { chain ->
+                    val resp = chain.proceed() ?: return@hook null
+                    val cfg = HookEnv.config
+                    if (cfg.purifyHomeTab || cfg.customizeBottomBar || cfg.purifyGameCenter || cfg.purifyMineRedDot) {
+                        filterTabResponseObject(
+                            resp = resp,
+                            cfg = cfg,
+                            filterBottom = !HookEnv.hasHook("main_tab_bottom_builder"),
+                            filterTop = !HookEnv.hasHook("main_tab_top_builder"),
+                            filterMenu = !HookEnv.hasHook("main_tab_menu_builder"),
+                        )
+                    }
+                    resp
+                }
+                HookEnv.logI("HomeAndLayoutHooks: hooked CachedResourceResolver\$Companion#${method.name}")
+            }
 
-        // Also hook Bilibili 9.22+ KMP HomeTabData (topRight, topTab, bottomTab, topMore)
-        val homeTabDataCls = DexFinder.loadClass(DexFinder.symbols.kntrHomeTabDataClass)
+        // If early preload or a slow first-launch DexKit scan already populated MainResourceManager's
+        // cached list holders before hooks were installed, clear them so MainFragment rebuilds through
+        // our freshly installed converter hooks.
+        invalidateEarlyMainResourceHolders(resolverCls, tabRespName)
+
+        // 5. Also hook Bilibili 9.22+ KMP HomeTabData (topRight, topTab, bottomTab, topMore)
+        val homeTabDataCls = DexFinder.loadClass(sym.kntrHomeTabDataClass)
         if (homeTabDataCls != null) {
             homeTabDataCls.declaredConstructors.forEachIndexed { idx, ctor ->
                 HookEnv.hook(ctor, id = "kntr_home_tab_data_$idx") { chain ->
@@ -377,6 +532,206 @@ object HomeAndLayoutHooks {
             }
             HookEnv.logI("HomeAndLayoutHooks: hooked KMP HomeTabData (${homeTabDataCls.simpleName})")
         }
+    }
+
+    private fun invalidateEarlyMainResourceHolders(resolverCls: Class<*>?, tabRespName: String) {
+        runCatching {
+            val mgrCls = "tv.danmaku.bili.ui.main2.resource.MainResourceManager".findClassOrNull()
+            if (mgrCls != null) {
+                val singletonField = mgrCls.declaredFields.firstOrNull {
+                    Modifier.isStatic(it.modifiers) && it.type == mgrCls
+                }
+                singletonField?.isAccessible = true
+                val singleton = singletonField?.get(null)
+                if (singleton != null) {
+                    val holderClsName = "tv.danmaku.bili.ui.main2.resource.MainResourceManager\$a"
+                    var cleared = 0
+                    for (f in mgrCls.declaredFields) {
+                        if (Modifier.isStatic(f.modifiers) || f.type.name != holderClsName) continue
+                        f.isAccessible = true
+                        val holder = f.get(singleton) ?: continue
+                        val payloadField = holder.javaClass.declaredFields.firstOrNull {
+                            !Modifier.isStatic(it.modifiers) && it.type == Any::class.java
+                        }
+                        payloadField?.isAccessible = true
+                        if (payloadField?.get(holder) is List<*>) {
+                            f.set(singleton, null)
+                            cleared++
+                        }
+                    }
+                    if (cleared > 0) {
+                        HookEnv.logI("HomeAndLayoutHooks: invalidated $cleared early MainResourceManager tab holder(s)")
+                    }
+                }
+            }
+
+            // If native converters didn't hook, also filter any already-preloaded static TabResponse immediately.
+            if (resolverCls != null && !HookEnv.hasHook("main_tab_bottom_builder")) {
+                val cfg = HookEnv.config
+                if (cfg.purifyHomeTab || cfg.customizeBottomBar || cfg.purifyGameCenter || cfg.purifyMineRedDot) {
+                    resolverCls.declaredFields
+                        .filter { Modifier.isStatic(it.modifiers) && it.type.name == tabRespName }
+                        .forEach { f ->
+                            f.isAccessible = true
+                            val preloaded = f.get(null) ?: return@forEach
+                            filterTabResponseObject(preloaded, cfg)
+                        }
+                }
+            }
+        }.onFailure {
+            HookEnv.logW("HomeAndLayoutHooks: failed to invalidate early tab holders", it)
+        }
+    }
+
+    private fun reportJsonTabCatalog(key: String, arr: JSONArray?) {
+        if (arr == null || arr.length() == 0) return
+        val names = ArrayList<String>(arr.length())
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            val name = item.optString("name")
+            val tabId = item.optString("tab_id").lowercase()
+            val uri = item.optString("uri").lowercase()
+            val label = resolveTabDisplayName(name, tabId, uri, item.optInt("type", 0))
+            if (label != null && label !in names) names.add(label)
+        }
+        if (names.isNotEmpty()) {
+            reportCatalog(key, JSONArray(names).toString())
+        }
+    }
+
+    private fun reportTabModelCatalog(key: String, raw: List<*>) {
+        val names = ArrayList<String>(raw.size)
+        for (item in raw) {
+            if (item == null) continue
+            val name = (item.getFieldOrNull("name") as? String).orEmpty()
+            val tabId = extractTabModelId(item)
+            val uri = (item.getFieldOrNull("uri") as? String).orEmpty().lowercase()
+            val type = (item.getFieldOrNull("type") as? Int) ?: 0
+            val label = resolveTabDisplayName(name, tabId, uri, type)
+            if (label != null && label !in names) names.add(label)
+        }
+        if (names.isNotEmpty()) {
+            reportCatalog(key, JSONArray(names).toString())
+        }
+    }
+
+    private fun resolveTabDisplayName(name: String, tabId: String, uri: String, type: Int = 0): String? = when {
+        name.isNotEmpty() -> name
+        type == 3 || tabId.contains("publish") || uri.contains("publish") || uri.contains("center_plus") -> "发布"
+        isGameCenterEntry(name, tabId, uri) -> "游戏中心"
+        tabId.contains("message") || uri.contains("message") || uri.contains("im_home") -> "消息"
+        else -> null
+    }
+
+    private fun extractTabModelId(item: Any): String {
+        // In MainResourceManager$Tab: JSON "tab_id" is Java field `reportId`, while `tabId` is numeric JSON "id".
+        val reportId = (item.getFieldOrNull("reportId") as? String).orEmpty()
+        val id = (item.getFieldOrNull("tabId") as? String).orEmpty()
+        return when {
+            reportId.isNotEmpty() && id.isNotEmpty() -> "$reportId $id".lowercase()
+            reportId.isNotEmpty() -> reportId.lowercase()
+            else -> id.lowercase()
+        }
+    }
+
+    private fun filterTabModelObjects(
+        raw: List<*>,
+        hidden: Set<String>,
+        enableCustom: Boolean,
+        purifyGame: Boolean,
+        protectRecommend: Boolean,
+        isBottom: Boolean,
+        stripRedDots: Boolean,
+    ): List<*> {
+        val kept = ArrayList<Any?>(raw.size)
+        for (item in raw) {
+            if (item == null) continue
+            val name = (item.getFieldOrNull("name") as? String).orEmpty()
+            val tabId = extractTabModelId(item)
+            val uri = (item.getFieldOrNull("uri") as? String).orEmpty().lowercase()
+            val type = (item.getFieldOrNull("type") as? Int) ?: 0
+            if (isBottom) {
+                if (name == "首页" || name == "我的" ||
+                    tabId.contains("home") || tabId.contains("mine") ||
+                    uri.contains("://main/home") || uri.contains("://user_center/mine")
+                ) {
+                    if (stripRedDots) stripTabModelRedDot(item)
+                    kept.add(item)
+                    continue
+                }
+                if (purifyGame && isGameCenterEntry(name, tabId, uri)) continue
+                if (enableCustom && matchesBottomRule(name, tabId, uri, hidden, isPublishType = type == 3)) continue
+            } else {
+                if (protectRecommend && (name == "推荐" || tabId.contains("recommend") || uri.contains("pegasus/promo"))) {
+                    if (stripRedDots) stripTabModelRedDot(item)
+                    kept.add(item)
+                    continue
+                }
+                if (purifyGame && isGameCenterEntry(name, tabId, uri)) continue
+                if (enableCustom && matchesTabRule(name, tabId, uri, hidden)) continue
+            }
+            if (stripRedDots) stripTabModelRedDot(item)
+            kept.add(item)
+        }
+        return if (kept.isNotEmpty() && kept.size != raw.size) {
+            HookEnv.logD("Filtered MainResourceManager tab list (isBottom=$isBottom, ${raw.size} -> ${kept.size})")
+            kept
+        } else {
+            raw
+        }
+    }
+
+    private fun stripTabModelRedDot(item: Any) {
+        item.setFieldOrNull("redDot", null)
+        item.setFieldOrNull("showRedDotOnTab", false)
+        item.setFieldOrNull("topTabBubble", null)
+    }
+
+    private fun filterConvertedBottomItems(
+        raw: List<*>,
+        hidden: Set<String>,
+        enableCustom: Boolean,
+        purifyGame: Boolean,
+    ): List<*> {
+        val kept = ArrayList<Any?>(raw.size)
+        for (item in raw) {
+            if (item == null) continue
+            val strValues = item.javaClass.declaredFields
+                .filter { !Modifier.isStatic(it.modifiers) && it.type == String::class.java }
+                .mapNotNull { f ->
+                    runCatching {
+                        f.isAccessible = true
+                        f.get(item) as? String
+                    }.getOrNull()?.takeIf { it.isNotEmpty() }
+                }
+            val isPublishFlag = item.javaClass.declaredFields
+                .filter { !Modifier.isStatic(it.modifiers) && (it.type == Boolean::class.javaPrimitiveType || it.type == Boolean::class.javaObjectType) }
+                .any { f ->
+                    runCatching {
+                        f.isAccessible = true
+                        f.get(item) == true
+                    }.getOrDefault(false)
+                }
+            val uri = strValues.firstOrNull { it.contains("://") }.orEmpty().lowercase()
+            val combined = strValues.joinToString(" ").lowercase()
+            val name = strValues.firstOrNull { !it.contains("://") && !it.all(Char::isDigit) && !it.endsWith("Bottom") && it != "home" && it != "dynamic" }.orEmpty()
+
+            if (name == "首页" || name == "我的" ||
+                uri.contains("://main/home") || uri.contains("://user_center/mine") ||
+                combined.contains("我的bottom")
+            ) {
+                kept.add(item)
+                continue
+            }
+            if (purifyGame && isGameCenterEntry(name, combined, uri)) continue
+            if (enableCustom && matchesBottomRule(name, combined, uri, hidden, isPublishType = isPublishFlag)) continue
+            kept.add(item)
+        }
+        if (kept.isNotEmpty() && kept.size != raw.size) {
+            HookEnv.logD("Filtered fallback default bottom tabs (${raw.size} -> ${kept.size})")
+            return kept
+        }
+        return raw
     }
 
     private fun reportKntrHomeTabCatalog(obj: Any) {
@@ -500,15 +855,25 @@ object HomeAndLayoutHooks {
         return Triple(read(0).lowercase(), read(1), read(2).lowercase())
     }
 
-    private fun filterTabResponseObject(resp: Any, cfg: MiscConfigState) {
+    private fun filterTabResponseObject(
+        resp: Any,
+        cfg: MiscConfigState,
+        filterBottom: Boolean = true,
+        filterTop: Boolean = true,
+        filterMenu: Boolean = true,
+    ) {
         val tabData = resp.getFieldOrNull("tabData") ?: return
         if (cfg.purifyHomeTab || cfg.purifyGameCenter) {
             val hiddenTabs = cfg.hiddenHomeTabSet
-            filterTabModelList(tabData, "tab", hiddenTabs, cfg.purifyHomeTab, cfg.purifyGameCenter, protectRecommend = true, isBottom = false)
-            filterTabModelList(tabData, "top", hiddenTabs, cfg.purifyHomeTab, cfg.purifyGameCenter, protectRecommend = false, isBottom = false)
+            if (filterTop) {
+                filterTabModelList(tabData, "tab", hiddenTabs, cfg.purifyHomeTab, cfg.purifyGameCenter, protectRecommend = true, isBottom = false)
+            }
+            if (filterMenu) {
+                filterTabModelList(tabData, "top", hiddenTabs, cfg.purifyHomeTab, cfg.purifyGameCenter, protectRecommend = false, isBottom = false)
+            }
             filterTabModelList(tabData, "moreCategory", hiddenTabs, cfg.purifyHomeTab, cfg.purifyGameCenter, protectRecommend = false, isBottom = false)
         }
-        if (cfg.customizeBottomBar || cfg.purifyGameCenter) {
+        if (filterBottom && (cfg.customizeBottomBar || cfg.purifyGameCenter)) {
             val hiddenBottom = cfg.hiddenBottomTabSet
             filterTabModelList(tabData, "bottom", hiddenBottom, cfg.customizeBottomBar, cfg.purifyGameCenter, protectRecommend = false, isBottom = true)
         }
@@ -517,9 +882,7 @@ object HomeAndLayoutHooks {
                 val list = tabData.getFieldOrNull(field) as? List<*> ?: continue
                 for (item in list) {
                     val nonNull = item ?: continue
-                    nonNull.setFieldOrNull("redDot", null)
-                    nonNull.setFieldOrNull("showRedDotOnTab", false)
-                    nonNull.setFieldOrNull("topTabBubble", null)
+                    stripTabModelRedDot(nonNull)
                 }
             }
         }
@@ -537,30 +900,16 @@ object HomeAndLayoutHooks {
     ) {
         val raw = tabData.getFieldOrNull(fieldName) as? List<*> ?: return
         if (raw.isEmpty()) return
-        val kept = ArrayList<Any?>(raw.size)
-        for (item in raw) {
-            if (item == null) continue
-            val name = (item.getFieldOrNull("name") as? String).orEmpty()
-            val tabId = (item.getFieldOrNull("tabId") as? String).orEmpty().lowercase()
-            val uri = (item.getFieldOrNull("uri") as? String).orEmpty().lowercase()
-            if (isBottom) {
-                if (name == "首页" || name == "我的" || tabId.contains("home") || tabId.contains("mine")) {
-                    kept.add(item)
-                    continue
-                }
-                if (purifyGame && isGameCenterEntry(name, tabId, uri)) continue
-                if (enableCustom && matchesBottomRule(name, tabId, uri, hidden)) continue
-            } else {
-                if (protectRecommend && (name == "推荐" || tabId.contains("recommend"))) {
-                    kept.add(item)
-                    continue
-                }
-                if (purifyGame && isGameCenterEntry(name, tabId, uri)) continue
-                if (enableCustom && matchesTabRule(name, tabId, uri, hidden)) continue
-            }
-            kept.add(item)
-        }
-        if (kept.isNotEmpty() && kept.size != raw.size) {
+        val kept = filterTabModelObjects(
+            raw = raw,
+            hidden = hidden,
+            enableCustom = enableCustom,
+            purifyGame = purifyGame,
+            protectRecommend = protectRecommend,
+            isBottom = isBottom,
+            stripRedDots = false,
+        )
+        if (kept !== raw) {
             tabData.setFieldOrNull(fieldName, kept)
             HookEnv.logD("Filtered TabData.$fieldName (${raw.size} -> ${kept.size})")
         }
@@ -631,13 +980,19 @@ object HomeAndLayoutHooks {
         return false
     }
 
-    private fun matchesBottomRule(name: String, tabId: String, uri: String, hidden: Set<String>): Boolean {
+    private fun matchesBottomRule(
+        name: String,
+        tabId: String,
+        uri: String,
+        hidden: Set<String>,
+        isPublishType: Boolean = false,
+    ): Boolean {
         for (rule in hidden) {
             if (name.isNotEmpty() && name.contains(rule, ignoreCase = true)) return true
             when (rule) {
-                "发布" -> if (tabId.contains("publish") || uri.contains("publish") || name.isEmpty()) return true
+                "发布" -> if (isPublishType || tabId.contains("publish") || uri.contains("publish") || uri.contains("center_plus") || name.isEmpty()) return true
                 "会员购" -> if (tabId.contains("mall") || tabId.contains("vip") || uri.contains("mall")) return true
-                "动态" -> if (tabId.contains("dynamic") || uri.contains("following") || name == "关注") return true
+                "动态", "关注" -> if (tabId.contains("dynamic") || uri.contains("following") || name == "关注" || name == "动态") return true
                 "频道" -> if (tabId.contains("channel") || tabId.contains("category")) return true
                 "节目" -> if (tabId.contains("ogv") || tabId.contains("program") || name.contains("节目")) return true
                 "直播" -> if (tabId.contains("live") || uri.contains("live")) return true

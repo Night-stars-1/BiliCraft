@@ -74,9 +74,14 @@ data class ResolvedSymbols(
     val offlineMaxConcurrentGetMethod: String = "",
     val offlineMaxConcurrentSetMethod: String = "",
     val brandSplashBitmapMethod: String = "",
+    // MainResourceManager tab converters & fallback default bottom tabs
+    val mainTabBottomConvertMethod: String = "",
+    val mainTabTopConvertMethod: String = "",
+    val mainTabMenuConvertMethod: String = "",
+    val defaultBottomTabsMethod: String = "",
 ) {
     companion object {
-        const val SCHEMA_VERSION = 7
+        const val SCHEMA_VERSION = 8
 
         fun fromJson(raw: String): ResolvedSymbols? = runCatching {
             val jo = JSONObject(raw)
@@ -140,6 +145,10 @@ data class ResolvedSymbols(
                 offlineMaxConcurrentGetMethod = str("offlineMaxConcurrentGetMethod"),
                 offlineMaxConcurrentSetMethod = str("offlineMaxConcurrentSetMethod"),
                 brandSplashBitmapMethod = str("brandSplashBitmapMethod"),
+                mainTabBottomConvertMethod = str("mainTabBottomConvertMethod"),
+                mainTabTopConvertMethod = str("mainTabTopConvertMethod"),
+                mainTabMenuConvertMethod = str("mainTabMenuConvertMethod"),
+                defaultBottomTabsMethod = str("defaultBottomTabsMethod"),
             )
         }.getOrNull()
     }
@@ -199,6 +208,10 @@ data class ResolvedSymbols(
         put("offlineMaxConcurrentGetMethod", offlineMaxConcurrentGetMethod)
         put("offlineMaxConcurrentSetMethod", offlineMaxConcurrentSetMethod)
         put("brandSplashBitmapMethod", brandSplashBitmapMethod)
+        put("mainTabBottomConvertMethod", mainTabBottomConvertMethod)
+        put("mainTabTopConvertMethod", mainTabTopConvertMethod)
+        put("mainTabMenuConvertMethod", mainTabMenuConvertMethod)
+        put("defaultBottomTabsMethod", defaultBottomTabsMethod)
     }.toString()
 }
 
@@ -834,6 +847,58 @@ object DexFinder {
                     }.firstOrNull()?.descriptor.orEmpty()
             }.getOrDefault("")
 
+            // 21. MainResourceManager tab converters (bottom / top / top-right menu) & fallback defaults
+            val mainTabBottomConvertMethod = runCatching {
+                bridge.findMethod {
+                    searchPackages("tv.danmaku.bili.ui.main2.resource")
+                    matcher {
+                        declaredClass = "tv.danmaku.bili.ui.main2.resource.MainResourceManager"
+                        modifiers = Modifier.STATIC
+                        returnType = "java.util.List"
+                        paramTypes("int", "java.util.List")
+                        usingStrings("bilibili://mall/home", "bilibili://following/home")
+                    }
+                }.firstOrNull()?.descriptor.orEmpty()
+            }.getOrDefault("")
+
+            val mainTabTopConvertMethod = runCatching {
+                bridge.findMethod {
+                    searchPackages("tv.danmaku.bili.ui.main2.resource")
+                    matcher {
+                        declaredClass = "tv.danmaku.bili.ui.main2.resource.MainResourceManager"
+                        modifiers = Modifier.STATIC
+                        returnType = "java.util.List"
+                        paramTypes("int", "java.util.List")
+                        usingStrings("bilibili://pegasus/promo")
+                    }
+                }.firstOrNull()?.descriptor.orEmpty()
+            }.getOrDefault("")
+
+            val mainTabMenuConvertMethod = runCatching {
+                bridge.findMethod {
+                    searchPackages("tv.danmaku.bili.ui.main2.resource")
+                    matcher {
+                        declaredClass = "tv.danmaku.bili.ui.main2.resource.MainResourceManager"
+                        modifiers = Modifier.STATIC
+                        returnType = "java.util.List"
+                        paramTypes("int", "java.util.List")
+                        usingStrings("bilibili://game_center/home")
+                    }
+                }.firstOrNull()?.descriptor.orEmpty()
+            }.getOrDefault("")
+
+            val defaultBottomTabsMethod = runCatching {
+                bridge.findMethod {
+                    searchPackages("tv.danmaku.bili.ui.main2.resource")
+                    matcher {
+                        modifiers = Modifier.STATIC
+                        returnType = "java.util.List"
+                        paramCount = 0
+                        usingStrings("bilibili://main/home", "bilibili://user_center/mine", "bilibili://uper/center_plus")
+                    }
+                }.firstOrNull()?.descriptor.orEmpty()
+            }.getOrDefault("")
+
             ResolvedSymbols(
                 hostVersionCode = hostVersionCode,
                 hostLastUpdateTime = hostLastUpdateTime,
@@ -889,6 +954,10 @@ object DexFinder {
                 offlineMaxConcurrentGetMethod = offlineMaxConcurrentGetMethod,
                 offlineMaxConcurrentSetMethod = offlineMaxConcurrentSetMethod,
                 brandSplashBitmapMethod = brandSplashBitmapMethod,
+                mainTabBottomConvertMethod = mainTabBottomConvertMethod,
+                mainTabTopConvertMethod = mainTabTopConvertMethod,
+                mainTabMenuConvertMethod = mainTabMenuConvertMethod,
+                defaultBottomTabsMethod = defaultBottomTabsMethod,
             )
         }
     }

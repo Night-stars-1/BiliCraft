@@ -570,13 +570,56 @@ object BiliHooks {
                 }
                 if (!okHttpOk && !mossOk && !blConfigOk &&
                     !HookEnv.hasHookPrefix("account_mine_v2_") &&
-                    !HookEnv.hasHookPrefix("cached_tab_resolver_") &&
+                    !HookEnv.hasHook("main_tab_bottom_builder") &&
+                    !HookEnv.hasHook("main_tab_top_builder") &&
+                    !HookEnv.hasHook("main_tab_menu_builder") &&
+                    !HookEnv.hasHookPrefix("cached_tab_") &&
                     !HookEnv.hasHookPrefix("kntr_home_tab_data_")
                 ) {
                     unmatched(
                         key = MiscPrefs.KEY_PURIFY_GAME_CENTER,
                         reason = "当前版本未匹配游戏中心入口拦截",
-                        missing = "OkHttp / Moss gRPC / BLConfig / TabResolver",
+                        missing = "OkHttp / Moss gRPC / BLConfig / MainResourceManager",
+                    )
+                }
+
+                // Bottom bar & Home tab require native tab model hooks so local disk cache
+                // (home_tab_v2.data) and fallback defaults cannot bypass customization.
+                val hasNativeBottomTabHook = HookEnv.hasHook("main_tab_bottom_builder") ||
+                    HookEnv.hasHook("default_bottom_tabs") ||
+                    HookEnv.hasHookPrefix("kntr_home_tab_data_")
+                if (!hasNativeBottomTabHook && !okHttpOk) {
+                    unmatched(
+                        key = MiscPrefs.KEY_CUSTOMIZE_BOTTOM_BAR,
+                        reason = "当前版本未匹配底栏构建与网络接口",
+                        missing = "MainResourceManager 底栏转换 / OkHttp RealCall",
+                    )
+                } else if (!HookEnv.hasHook("main_tab_bottom_builder")) {
+                    partial(
+                        key = MiscPrefs.KEY_CUSTOMIZE_BOTTOM_BAR,
+                        reason = "未匹配本地底栏构建方法",
+                        effect = "仅拦截网络回包，本地缓存或默认底栏回退时可能短暂失效，需等待刷新后重启生效。",
+                        active = if (okHttpOk) "OkHttp /x/resource/show/tab" else "KMP HomeTabData",
+                        missing = "MainResourceManager 底栏转换方法",
+                    )
+                }
+
+                val hasNativeHomeTabHook = HookEnv.hasHook("main_tab_top_builder") ||
+                    HookEnv.hasHook("main_tab_menu_builder") ||
+                    HookEnv.hasHookPrefix("kntr_home_tab_data_")
+                if (!hasNativeHomeTabHook && !okHttpOk) {
+                    unmatched(
+                        key = MiscPrefs.KEY_PURIFY_HOME_TAB,
+                        reason = "当前版本未匹配首页标签构建与网络接口",
+                        missing = "MainResourceManager 顶栏转换 / OkHttp RealCall",
+                    )
+                } else if (!HookEnv.hasHook("main_tab_top_builder") && !HookEnv.hasHook("main_tab_menu_builder")) {
+                    partial(
+                        key = MiscPrefs.KEY_PURIFY_HOME_TAB,
+                        reason = "未匹配本地顶栏构建方法",
+                        effect = "仅拦截网络回包，本地缓存标签可能需等待刷新后重启才生效。",
+                        active = if (okHttpOk) "OkHttp /x/resource/show/tab" else "KMP HomeTabData",
+                        missing = "MainResourceManager 顶栏/右上角转换方法",
                     )
                 }
                 if (!mossOk) {
@@ -608,8 +651,6 @@ object BiliHooks {
                     listOf(
                         MiscPrefs.KEY_PURIFY_HOME_FEED,
                         MiscPrefs.KEY_HOME_FILTER,
-                        MiscPrefs.KEY_PURIFY_HOME_TAB,
-                        MiscPrefs.KEY_CUSTOMIZE_BOTTOM_BAR,
                         MiscPrefs.KEY_CUSTOMIZE_MINE,
                         MiscPrefs.KEY_PURIFY_MINE_RED_DOT,
                         MiscPrefs.KEY_PURIFY_SPACE,

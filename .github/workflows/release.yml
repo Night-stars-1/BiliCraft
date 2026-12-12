@@ -63,7 +63,7 @@ jobs:
           printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > "$KEYSTORE_PATH"
           echo "keystore_file=${KEYSTORE_PATH}" >> "$GITHUB_OUTPUT"
 
-      - name: Verify, Lint & Assemble Release APK
+      - name: Verify, Test, Lint & Assemble Release APK
         env:
           KEYSTORE_FILE: ${{ steps.signing.outputs.keystore_file }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -71,7 +71,7 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew :app:verifyHookHealthCoverage :app:lintDebug :app:assembleRelease \
+          ./gradlew :app:verifyHookHealthCoverage :app:testDebugUnitTest :app:lintDebug :app:assembleRelease \
             --no-daemon \
             -Dorg.gradle.jvmargs="-Xmx4096m -Dfile.encoding=UTF-8"
 

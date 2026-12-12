@@ -622,6 +622,16 @@ object BiliHooks {
                         missing = "MainResourceManager 顶栏/右上角转换方法",
                     )
                 }
+                val kmpPause = VideoAndContentPurifyHooks.hasKmpPauseAds()
+                videoDetailAdIssue(
+                    detail = mossOk && VideoAndContentPurifyHooks.hasVideoDetailAdMethods(),
+                    kmp = kmpPause,
+                    legacy = !kmpPause && HookEnv.hasHookPrefix("moss_blocking_") &&
+                        VideoAndContentPurifyHooks.hasLegacyPauseAds(),
+                    request = HookEnv.hasHook("pause_ad_request"),
+                    endPage = HookEnv.hasHook("pause_ad_end_page"),
+                )?.let { issues[MiscPrefs.KEY_BLOCK_VIDEO_DETAIL_AD] = it }
+
                 if (!mossOk) {
                     listOf(
                         MiscPrefs.KEY_PLAY_ARC_CONF,
@@ -629,7 +639,6 @@ object BiliHooks {
                         MiscPrefs.KEY_DANMAKU_FILTER_WEIGHT,
                         MiscPrefs.KEY_DISABLE_VIP_DM_COLORFUL,
                         MiscPrefs.KEY_AUTO_GENERATE_SUBTITLE,
-                        MiscPrefs.KEY_BLOCK_VIDEO_DETAIL_AD,
                         MiscPrefs.KEY_BLOCK_UP_AD,
                         MiscPrefs.KEY_BLOCK_VIDEO_MENTIONS,
                         MiscPrefs.KEY_REMOVE_VIDEO_OVERLAY,
@@ -739,5 +748,45 @@ object BiliHooks {
         MiscPrefs.KEY_FIX_SPACE,
         MiscPrefs.KEY_BLOCK_UPDATE,
         MiscPrefs.KEY_CUSTOM_DOWNLOAD_THREAD,
+    )
+}
+
+// New clients still ship the legacy PlayPause RPC. It cannot cover either KMP path.
+internal fun videoDetailAdIssue(
+    detail: Boolean,
+    kmp: Boolean,
+    legacy: Boolean,
+    request: Boolean,
+    endPage: Boolean,
+): CatalogProvider.Companion.FeatureCompatIssue? {
+    val pause = if (kmp) request else legacy
+    val preload = !kmp || endPage
+    if (detail && pause && preload) return null
+
+    val active = mutableListOf<String>()
+    val missing = mutableListOf<String>()
+    val affected = mutableListOf<String>()
+    fun checkTarget(matched: Boolean, target: String, scene: String) {
+        if (matched) {
+            active += target
+        } else {
+            missing += target
+            affected += scene
+        }
+    }
+    checkTarget(detail, "Moss ViewReply", "视频详情页")
+    checkTarget(pause, if (kmp) "KViewMoss#playPause" else "ViewMoss#executePlayPause", "手动暂停")
+    if (kmp) checkTarget(preload, "AdPausedPageApi (byte[] → AdPausedPageData)", "片尾预加载")
+    return CatalogProvider.Companion.FeatureCompatIssue(
+        level = if (active.isEmpty()) 2 else 1,
+        reason = "未匹配${affected.joinToString("、")}广告拦截方法",
+        effect = when {
+            !detail && (!pause || !preload) -> "视频详情页和暂停画面仍可能显示广告。"
+            !detail -> "视频详情页仍可能显示广告。"
+            !pause -> "手动暂停视频时仍可能显示广告。"
+            else -> "暂停时仍可能显示从片尾预加载的广告。"
+        },
+        activeHooks = active.joinToString(" / "),
+        missingTargets = missing.joinToString(" / "),
     )
 }

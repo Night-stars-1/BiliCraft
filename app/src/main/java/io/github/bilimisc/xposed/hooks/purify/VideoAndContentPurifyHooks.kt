@@ -6,8 +6,10 @@ import io.github.bilimisc.xposed.core.MossHandler
 import io.github.bilimisc.xposed.core.MossInterceptor
 import io.github.bilimisc.xposed.core.OkHttpHook
 import io.github.bilimisc.xposed.core.OkHttpInterceptor
+import io.github.bilimisc.xposed.dex.DexFinder
 import io.github.bilimisc.xposed.util.HookEnv
 import io.github.bilimisc.xposed.util.callMethodOrNull
+import io.github.bilimisc.xposed.util.findClassOrNull
 import io.github.bilimisc.xposed.util.findMethodOrNull
 import org.json.JSONArray
 import org.json.JSONObject
@@ -24,6 +26,9 @@ import org.json.JSONObject
  * - purify_dynamic (净化动态)
  */
 object VideoAndContentPurifyHooks {
+    private const val PAUSE_PAGE = "kntr.app.ad.biz.videodetail.pausedpage"
+    private const val VIEW_UNITE = "com.bapis.bilibili.app.viewunite.v1"
+
     private val GOODS_KEYWORDS = listOf(
         "bilibili://mall",
         "b23.tv/mall",
@@ -94,6 +99,59 @@ object VideoAndContentPurifyHooks {
         installSearchHooks()
         installCommentFilterHook()
         installDynamicPurifyHook()
+        installPauseAdHooks()
+    }
+
+    private fun installPauseAdHooks() {
+        val symbols = DexFinder.symbols
+        val request = DexFinder.loadMethod(symbols.pauseAdRequestMethod)
+        if (request?.parameterTypes?.firstOrNull()?.name == "$VIEW_UNITE.KPlayPauseReq") {
+            // The suspend RPC expects a reply. Its default type is mapped to NO_AD by the host.
+            val noAd = runCatching {
+                val reply = "$VIEW_UNITE.KPlayPauseReply".findClassOrNull()?.getConstructor()?.newInstance()
+                reply?.takeIf {
+                    it.callMethodOrNull("getType")?.javaClass?.name == "$VIEW_UNITE.KPauseType\$PAUSE_TYPE_DEFAULT"
+                }
+            }.onFailure { HookEnv.logW("Cannot create the empty KPlayPauseReply", it) }.getOrNull()
+            if (noAd != null) {
+                HookEnv.hook(request, id = "pause_ad_request") { chain ->
+                    if (!HookEnv.config.blockVideoDetailAd) {
+                        HookEnv.logD("Forwarding KMP pause ad request")
+                        return@hook chain.proceed()
+                    }
+                    HookEnv.logD("Blocked KMP pause ad request")
+                    noAd
+                }
+            }
+        }
+
+        val decoder = DexFinder.loadMethod(symbols.pauseAdEndPageMethod)
+        if (decoder?.returnType?.name == "$PAUSE_PAGE.AdPausedPageData") {
+            HookEnv.hook(decoder, id = "pause_ad_end_page") { chain ->
+                if (!HookEnv.config.blockVideoDetailAd) return@hook chain.proceed()
+                HookEnv.logD("Blocked KMP pause ad from end page")
+                null // Only the optional ad payload, not the end page itself.
+            }
+        }
+    }
+
+    fun hasKmpPauseAds(): Boolean =
+        "$VIEW_UNITE.KPlayPauseReq".findClassOrNull() != null ||
+            "$PAUSE_PAGE.api.PausedPageAdFlow".findClassOrNull() != null ||
+            "$PAUSE_PAGE.AdPausedPageData".findClassOrNull() != null ||
+            "com.bilibili.ad.adview.videodetail.pausedpage.VDPausedPage".findClassOrNull() != null
+
+    fun hasLegacyPauseAds(): Boolean {
+        val request = "$VIEW_UNITE.PlayPauseReq".findClassOrNull() ?: return false
+        val reply = "$VIEW_UNITE.PlayPauseReply".findClassOrNull() ?: return false
+        return "$VIEW_UNITE.ViewMoss".findClassOrNull()
+            ?.findMethodOrNull("executePlayPause", request)?.returnType == reply
+    }
+
+    fun hasVideoDetailAdMethods(): Boolean {
+        val viewUnite = "$VIEW_UNITE.ViewReply".findClassOrNull()
+        if (viewUnite != null) return viewUnite.findMethodOrNull("clearCm") != null
+        return "com.bapis.bilibili.app.view.v1.ViewReply".findClassOrNull()?.findMethodOrNull("clearCms") != null
     }
 
     private fun installVideoDetailHooks() {

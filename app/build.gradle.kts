@@ -32,8 +32,8 @@ android {
         applicationId = "io.github.bilimisc"
         minSdk = 26
         targetSdk = 37
-        versionCode = 123
-        versionName = "1.2.3"
+        versionCode = 124
+        versionName = "1.2.4"
     }
 
     val keystorePropsFile = rootProject.file("keystore.properties")
@@ -135,6 +135,8 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.core.ktx)
     implementation(libs.kotlinx.coroutines.android)
+
+    testImplementation(libs.junit)
 }
 
 /**

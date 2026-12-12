@@ -79,9 +79,11 @@ data class ResolvedSymbols(
     val mainTabTopConvertMethod: String = "",
     val mainTabMenuConvertMethod: String = "",
     val defaultBottomTabsMethod: String = "",
+    val pauseAdRequestMethod: String = "",
+    val pauseAdEndPageMethod: String = "",
 ) {
     companion object {
-        const val SCHEMA_VERSION = 8
+        const val SCHEMA_VERSION = 9
 
         fun fromJson(raw: String): ResolvedSymbols? = runCatching {
             val jo = JSONObject(raw)
@@ -149,6 +151,8 @@ data class ResolvedSymbols(
                 mainTabTopConvertMethod = str("mainTabTopConvertMethod"),
                 mainTabMenuConvertMethod = str("mainTabMenuConvertMethod"),
                 defaultBottomTabsMethod = str("defaultBottomTabsMethod"),
+                pauseAdRequestMethod = str("pauseAdRequestMethod"),
+                pauseAdEndPageMethod = str("pauseAdEndPageMethod"),
             )
         }.getOrNull()
     }
@@ -212,6 +216,8 @@ data class ResolvedSymbols(
         put("mainTabTopConvertMethod", mainTabTopConvertMethod)
         put("mainTabMenuConvertMethod", mainTabMenuConvertMethod)
         put("defaultBottomTabsMethod", defaultBottomTabsMethod)
+        put("pauseAdRequestMethod", pauseAdRequestMethod)
+        put("pauseAdEndPageMethod", pauseAdEndPageMethod)
     }.toString()
 }
 
@@ -899,6 +905,34 @@ object DexFinder {
                 }.firstOrNull()?.descriptor.orEmpty()
             }.getOrDefault("")
 
+            // Both VDPausedPage and Theseus2 share the KMP RPC and the optional end-page decoder.
+            val pausePage = "kntr.app.ad.biz.videodetail.pausedpage"
+            val viewUnite = "com.bapis.bilibili.app.viewunite.v1"
+            val pauseAdRequestMethod = runCatching {
+                bridge.findMethod {
+                    matcher {
+                        declaredClass = "$viewUnite.KViewMoss"
+                        paramTypes("$viewUnite.KPlayPauseReq", "kotlin.coroutines.Continuation")
+                        returnType = "java.lang.Object"
+                    }
+                }.singleOrNull { method ->
+                    method.callers.any { it.declaredClassName.startsWith("$pausePage.") }
+                }?.descriptor.orEmpty()
+            }.onFailure { HookEnv.logW("Failed to resolve pause ad request", it) }.getOrDefault("")
+            val pauseAdEndPageMethod = runCatching {
+                bridge.findMethod {
+                    searchPackages(pausePage)
+                    matcher {
+                        modifiers = Modifier.STATIC
+                        paramTypes("byte[]")
+                        returnType = "$pausePage.AdPausedPageData"
+                        usingEqStrings("AdPausedPageApi")
+                    }
+                }.singleOrNull { method ->
+                    method.callers.any { it.name == "decodeViewEndPagePausedPage" || it.name == "fromViewEndPage" }
+                }?.descriptor.orEmpty()
+            }.onFailure { HookEnv.logW("Failed to resolve pause ad decoder", it) }.getOrDefault("")
+
             ResolvedSymbols(
                 hostVersionCode = hostVersionCode,
                 hostLastUpdateTime = hostLastUpdateTime,
@@ -958,6 +992,8 @@ object DexFinder {
                 mainTabTopConvertMethod = mainTabTopConvertMethod,
                 mainTabMenuConvertMethod = mainTabMenuConvertMethod,
                 defaultBottomTabsMethod = defaultBottomTabsMethod,
+                pauseAdRequestMethod = pauseAdRequestMethod,
+                pauseAdEndPageMethod = pauseAdEndPageMethod,
             )
         }
     }

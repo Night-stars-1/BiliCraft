@@ -1,6 +1,7 @@
 package io.github.bilimisc.ui
 
 import android.app.DownloadManager
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.text.format.Formatter
@@ -197,12 +198,16 @@ internal fun AppUpdateDialog(
 }
 
 private suspend fun openDownloadedModule(context: Context, id: Long, onToast: (String) -> Unit) {
-    val uri = withContext(Dispatchers.IO) {
-        runCatching { AppUpdateDownloader.completedZipUri(context, id) }.getOrNull()
+    val zipFile = withContext(Dispatchers.IO) {
+        runCatching { AppUpdateDownloader.completedZipFile(context, id) }.getOrNull()
     }
-    if (uri != null) {
+    if (zipFile != null) {
         val openZip = Intent(Intent.ACTION_VIEW)
-            .setDataAndType(uri, ZIP_MIME_TYPE)
+            .setDataAndType(zipFile.uri, ZIP_MIME_TYPE)
+            .apply {
+                clipData = ClipData.newRawUri(zipFile.fileName, zipFile.uri)
+                putExtra(Intent.EXTRA_TITLE, zipFile.fileName)
+            }
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         val openInKernelSu = Intent(openZip).setPackage(KERNEL_SU_PACKAGE)
         if (runCatching { context.startActivity(openInKernelSu) }.isSuccess) return

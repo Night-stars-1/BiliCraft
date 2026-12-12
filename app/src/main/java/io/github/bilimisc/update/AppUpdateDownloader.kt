@@ -9,8 +9,15 @@ import android.os.Environment
 import androidx.core.net.toUri
 import java.io.FileNotFoundException
 
-private const val APK_MIME_TYPE = "application/vnd.android.package-archive"
+internal const val APK_MIME_TYPE = "application/vnd.android.package-archive"
 internal const val ZIP_MIME_TYPE = "application/zip"
+
+internal data class DownloadedUpdateFile(
+    val uri: Uri,
+    val fallbackUri: Uri?,
+    val fileName: String,
+    val sizeBytes: Long?,
+)
 
 internal sealed interface UpdateDownloadState {
     data class Progress(
@@ -51,19 +58,58 @@ internal object AppUpdateDownloader {
     fun findExistingDownload(context: Context, url: String): Long? =
         findExistingDownload(checkNotNull(context.getSystemService(DownloadManager::class.java)), url)
 
-    fun completedZipUri(context: Context, id: Long): Uri? {
+    fun completedZipUri(context: Context, id: Long): Uri? =
+        completedFile(context, id, ZIP_MIME_TYPE)?.uri
+
+    fun completedApkFile(context: Context, id: Long): DownloadedUpdateFile? =
+        completedFile(context, id, APK_MIME_TYPE)
+
+    fun completedZipFile(context: Context, id: Long): DownloadedUpdateFile? =
+        completedFile(context, id, ZIP_MIME_TYPE)
+
+    private fun completedFile(context: Context, id: Long, expectedMimeType: String): DownloadedUpdateFile? {
         val downloads = checkNotNull(context.getSystemService(DownloadManager::class.java))
         return downloads.query(DownloadManager.Query().setFilterById(id))?.use { cursor ->
             if (!cursor.moveToFirst()) return@use null
             val status = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
             val mimeType = cursor.getString(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_MEDIA_TYPE))
-            if (status != DownloadManager.STATUS_SUCCESSFUL || mimeType != ZIP_MIME_TYPE) return@use null
+            if (status != DownloadManager.STATUS_SUCCESSFUL) return@use null
 
-            // The MediaStore entry can be shared with a ZIP viewer using a read grant.
-            val mediaColumn = cursor.getColumnIndex(DownloadManager.COLUMN_MEDIAPROVIDER_URI)
-            val mediaUri = if (mediaColumn >= 0) cursor.getString(mediaColumn)?.toUri() else null
-            mediaUri?.takeIf { it.scheme == ContentResolver.SCHEME_CONTENT }
-                ?: downloads.getUriForDownloadedFile(id)
+            val titleCol = cursor.getColumnIndex(DownloadManager.COLUMN_TITLE)
+            val uriCol = cursor.getColumnIndex(DownloadManager.COLUMN_URI)
+            val sizeCol = cursor.getColumnIndex(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
+            val mediaCol = cursor.getColumnIndex(DownloadManager.COLUMN_MEDIAPROVIDER_URI)
+
+            val expectedExt = if (expectedMimeType == APK_MIME_TYPE) ".apk" else ".zip"
+            val fallbackName = if (expectedMimeType == APK_MIME_TYPE) "BiliCraft-update.apk" else "BiliCraft-update.zip"
+            val fileName = (if (titleCol >= 0) cursor.getString(titleCol) else null)
+                ?.takeIf { it.isNotBlank() }
+                ?: (if (uriCol >= 0) cursor.getString(uriCol)?.toUri()?.lastPathSegment else null)
+                    ?.takeIf { it.isNotBlank() }
+                ?: fallbackName
+            // GitHub Releases CDN serves assets with application/octet-stream, which DownloadManager may
+            // record in COLUMN_MEDIA_TYPE instead of the requested MIME type; accept matching extension too.
+            if (mimeType != expectedMimeType && !fileName.endsWith(expectedExt, ignoreCase = true)) {
+                return@use null
+            }
+            val sizeBytes = if (sizeCol >= 0) cursor.getLong(sizeCol).takeIf { it > 0L } else null
+
+            val mediaUri = (if (mediaCol >= 0) cursor.getString(mediaCol)?.toUri() else null)
+                ?.takeIf { it.scheme == ContentResolver.SCHEME_CONTENT }
+            val downloadUri = downloads.getUriForDownloadedFile(id)
+                ?.takeIf { it.scheme == ContentResolver.SCHEME_CONTENT }
+            val primaryUri = if (expectedMimeType == APK_MIME_TYPE) {
+                downloadUri ?: mediaUri
+            } else {
+                mediaUri ?: downloadUri
+            } ?: return@use null
+            val secondaryUri = listOfNotNull(downloadUri, mediaUri).firstOrNull { it != primaryUri }
+            DownloadedUpdateFile(
+                uri = primaryUri,
+                fallbackUri = secondaryUri,
+                fileName = fileName,
+                sizeBytes = sizeBytes,
+            )
         }
     }
 

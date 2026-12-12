@@ -1,6 +1,8 @@
 package io.github.bilimisc.ui
 
+import android.content.res.AssetManager
 import android.content.res.Configuration
+import android.content.res.Resources
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -8,6 +10,7 @@ import androidx.activity.enableEdgeToEdge
 import io.github.bilimisc.App
 import io.github.bilimisc.R
 import io.github.bilimisc.xposed.util.HookEnv
+import io.github.nightstars1.hookbridge.activity.ModuleActivities
 import io.github.nightstars1.hookbridge.activity.ModuleActivity
 
 /**
@@ -19,12 +22,26 @@ import io.github.nightstars1.hookbridge.activity.ModuleActivity
  */
 class MainActivity : ComponentActivity(), ModuleActivity {
     private lateinit var store: MiscPrefsStore
+    private var moduleAssets: AssetManager? = null
 
     override val moduleTheme: Int
         get() = R.style.Theme_BiliMisc
 
     override fun getClassLoader(): ClassLoader =
         if (HookEnv.isInHostProcess) delegate.getClassLoader() else super.getClassLoader()
+
+    override fun getResources(): Resources {
+        val res = super.getResources()
+        // Loading WebView can replace the host's AssetManager without a configuration change.
+        if (HookEnv.isInHostProcess) {
+            val assets = res.assets
+            if (moduleAssets !== assets) {
+                ModuleActivities.ensureResources(res)
+                moduleAssets = assets
+            }
+        }
+        return res
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         if (HookEnv.isInHostProcess) {
